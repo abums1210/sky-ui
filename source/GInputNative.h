@@ -1,5 +1,6 @@
 #pragma once
-#include "GInputAPI.h"
+#define GINPUT_COMPILE_SA_VERSION
+#include "../vendor/GInputAPI/GInputAPI.h"
 
 // GInput is built with MSVC. MinGW's C++ destructor vtable layout is different;
 // never dispatch an MSVC interface through a MinGW virtual call expression.

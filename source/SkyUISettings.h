@@ -1,11 +1,11 @@
-#pragma once
-#include "GInputSettings.h"
+﻿#pragma once
+#include "SettingsPanel.h"
 #include "MenuOptions.h"
 #include <cstdio>
 
 // Reuse the panel's navigation only. SkyUI writes its own scoped keys and never
 // notifies GInput or installs/removes executable hooks while a game is running.
-class SkyUISettings : public GInputSettings {
+class SkyUISettings : public SettingsPanel {
     SkyMenuOptions& config;
 public:
     static constexpr float aspects[] = {0.0f, 4.0f/3.0f, 16.0f/10.0f, 16.0f/9.0f, 21.0f/9.0f, 32.0f/9.0f};
@@ -86,9 +86,10 @@ public:
             const int next = direction < 0 ? (current + 5) % 6 : (current + 1) % 6;
             return Write(selection, current == 6 ? (direction < 0 ? 5 : 0) : next);
         }
-        return GInputSettings::Change(direction);
+        return SettingsPanel::Change(direction);
     }
     bool RestoreSelected() {
         return selection >= 0 && size_t(selection) < options.size() && Write(selection, options[selection].fallback);
     }
 };
+

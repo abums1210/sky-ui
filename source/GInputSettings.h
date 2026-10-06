@@ -1,4 +1,5 @@
-#pragma once
+﻿#pragma once
+#include "SettingsPanel.h"
 #include <windows.h>
 #include <algorithm>
 #include <cstring>
@@ -7,15 +8,11 @@
 
 // GInput 1.11 has a read-only settings API. Edit only documented keys in the
 // loaded module's existing INI; GInput applies them through its focus reload.
-class GInputSettings {
+class GInputSettings : public SettingsPanel {
 public:
     virtual ~GInputSettings() = default;
     struct Option { const char* section; const char* key; const char* label; int fallback, min, max, step; };
-    std::wstring path;
-    std::string status;
-    int selection = 0;
     int selectedPad = 1;
-    bool active = false;
     std::vector<Option> options = {
 #ifdef GTASA
         {"Pad1", "ControlsSet", "Control layout", 1, 1, 2, 1},
@@ -161,3 +158,4 @@ public:
         return Write(selection, value);
     }
 };
+

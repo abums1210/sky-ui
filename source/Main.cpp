@@ -70,7 +70,6 @@
 #pragma comment(lib, "shell32.lib")
 
 #include "GInputNative.h"
-#include "GInputSettings.h"
 #include "SkyUISettings.h"
 #include "MenuNavigation.h"
 #include "CallbackRegistry.h"
@@ -149,7 +148,7 @@ public:
 #endif
 
     enum {
-        MENUPAGE_CONTROLLER_PS2 = MENUPAGE_OPTIONS,
+        MENUPAGE_CONTROLLER_PS2 = MENUPAGE_JOYPAD_SETTINGS,
     };
 
 #ifdef GTASA
@@ -166,7 +165,7 @@ public:
 
 #endif
 
-#define TABS_SPACING (28.0f)
+#define TABS_SPACING (20.0f)
 
     enum {
 #if defined GTA3 && !defined(LC01)
@@ -269,13 +268,12 @@ public:
     static inline bool menuMap = false;
 #endif
 
-    static inline IGInputPad* gInputPad = nullptr;
-    static inline bool ginput = false;
-    static inline GInputSettings controllerSettings;
+
+
     static inline SkyUISettings menuSettings{skyMenuOptions};
     static inline int settingsOwnerPage = -1;
     static inline SkyMenuNavigation settingsNavigation;
-    static inline bool SettingsActive() { return controllerSettings.active || menuSettings.active; }
+    static inline bool SettingsActive() { return menuSettings.active; }
     static inline bool KnownMenu(const CMenuManager* menu) {
         return menu && int(menu->m_nCurrentMenuPage) >= 0 && int(menu->m_nCurrentMenuPage) < NUM_MENU_PAGES &&
             int(menu->m_nCurrentMenuEntry) >= 0 && int(menu->m_nCurrentMenuEntry) < NUM_ENTRIES;
@@ -422,8 +420,89 @@ static inline bool modLoaderTabHitboxesValid = false;
         return skyMenuOptions.ControllerPrompts(HasPadInHands());
     }
 
+    static inline bool ShowControllerNavigationPrompts() {
+        // Navigation artwork only:
+        //   0 = Automatic  -> follow physical controller state
+        //   1 = PC         -> force PC navigation artwork
+        //   2 = Controller -> force controller navigation artwork
+        switch (skyMenuOptions.promptMode) {
+        case 1:
+            return false;
+        case 2:
+            return true;
+        case 0:
+        default:
+            return HasPadInHands();
+        }
+    }
+
+    static inline bool HasNativePadActivity() {
+#ifdef GTASA
+        CPad* pad = CPad::GetPad(0);
+
+        if (!pad)
+            return false;
+
+        const auto& state = pad->NewState;
+
+        // Standalone SkyUI controller detection.
+        // GTA SA already exposes controller input through CPad.
+        return
+            state.ButtonCross ||
+            state.ButtonCircle ||
+            state.ButtonSquare ||
+            state.ButtonTriangle ||
+
+            state.LeftShoulder1 ||
+            state.LeftShoulder2 ||
+            state.RightShoulder1 ||
+            state.RightShoulder2 ||
+
+            state.DPadUp ||
+            state.DPadDown ||
+            state.DPadLeft ||
+            state.DPadRight ||
+
+            state.LeftStickX ||
+            state.LeftStickY ||
+            state.RightStickX ||
+            state.RightStickY;
+#else
+        return false;
+#endif
+    }
+    // GInput is optional, but controller mode is available only when
+    // the external GInput plugin exposes its runtime interface.
+    // SkyUI does not own GInput settings or INI state.
+    static inline IGInputPad* skyGInputPad = nullptr;
+    static inline bool skyGInputChecked = false;
+
+    static inline bool SkyControllerSystemAvailable() {
+        if (!skyGInputChecked) {
+            skyGInputChecked = true;
+
+            IGInputPad* pad = nullptr;
+            if (GInput_Load(&pad) && pad) {
+                skyGInputPad = pad;
+
+#ifdef GTASA
+                // DIAGNOSTIC ONLY:
+                // Restore vanilla GTA call at 0x71A2C4 after GInput has loaded.
+                // Vanilla: CALL 0x718F00
+                plugin::patch::RedirectCall(0x71A2C4, 0x718F00);
+#endif
+            }
+        }
+
+        return skyGInputPad != nullptr;
+    }
+
     static inline bool HasPadInHands() {
-        return ginput && gInputPad ? SkyGInputHasPad(gInputPad) : false;
+        if (!SkyControllerSystemAvailable())
+            return false;
+
+        return SkyGInputHasPad(skyGInputPad) &&
+               HasNativePadActivity();
     }
 
 #ifdef GTASA
@@ -481,18 +560,45 @@ static inline bool modLoaderTabHitboxesValid = false;
     static inline bool pcbtnsAvailable = false;
     static inline int32_t pcbtnsTxdSlot = -1;
     enum eControllerButtonSprite {
-        CTRBTN_A,
-        CTRBTN_B,
-        CTRBTN_Y,
+        CTRBTN_A,          // cross / A
+        CTRBTN_B,          // circle / B
+        CTRBTN_X,          // square / X
+        CTRBTN_Y,          // triangle / Y
+
         CTRBTN_L1,
+        CTRBTN_L2,
+        CTRBTN_L3,
+
+        CTRBTN_R1,
+        CTRBTN_R2,
+        CTRBTN_R3,
+
+        CTRBTN_UP,
+        CTRBTN_DOWN,
+        CTRBTN_LEFT,
+        CTRBTN_RIGHT,
+
         NUM_CONTROLLER_BTNS
     };
 
     static inline const char* controllerBtnSpriteNames[NUM_CONTROLLER_BTNS] = {
         "cross",
         "circle",
+        "square",
         "triangle",
-        "l1"
+
+        "l1",
+        "l2",
+        "l3",
+
+        "r1",
+        "r2",
+        "r3",
+
+        "up",
+        "down",
+        "left",
+        "right"
     };
 
     static inline std::array<CSprite2d, NUM_CONTROLLER_BTNS> x360btnsSprites = {};
@@ -1348,101 +1454,181 @@ static inline bool modLoaderTabHitboxesValid = false;
     static inline bool ProcessControllerSettings(CMenuManager* menu) {
         auto* pad = CPad::GetPad(0);
         const int page = menu->m_nCurrentMenuPage;
-        // A foreign menu transition relinquishes the panel and its input lock.
-        if (SettingsActive() && page != settingsOwnerPage) {
-            controllerSettings.active = menuSettings.active = false; settingsNavigation.Reset();
+
+        // A foreign menu transition relinquishes the SkyUI options panel.
+        if (menuSettings.active && page != settingsOwnerPage) {
+            menuSettings.active = false;
+            settingsNavigation.Reset();
             return false;
         }
+
         const bool displayPage = page == MENUPAGE_DISPLAY_SETTINGS;
-        const bool controllerPage = page == MENUPAGE_CONTROLLER_PS2;
-        if (!displayPage && !controllerPage && !SettingsActive()) return false;
+
+        if (!displayPage && !menuSettings.active)
+            return false;
+
         UpdateMouse(menu);
-        const bool linkClick = !SettingsActive() && menu->m_bShowMouse &&
-            CheckHover(menu, ScaleXKeepCentered(36.0f), ScaleXKeepCentered(360.0f), ScaleY(359.0f), ScaleY(379.0f)) == 2;
-        const bool ownToggle = (pad->NewKeyState.FKeys[6] && !pad->OldKeyState.FKeys[6]) ||
-            (displayPage && ((linkClick) || (pad->NewState.Select && !pad->OldState.Select)));
-        const bool padToggle = controllerPage && ((skyMenuOptions.showGInputHint && linkClick) ||
-            (pad->NewKeyState.FKeys[5] && !pad->OldKeyState.FKeys[5]) ||
-            (pad->NewState.Select && !pad->OldState.Select));
-        if ((ownToggle || padToggle) && currentInput == INPUT_STANDARD) {
-            if (SettingsActive()) { controllerSettings.active = menuSettings.active = false; settingsNavigation.Reset(); }
+
+        const bool linkClick =
+            !menuSettings.active &&
+            menu->m_bShowMouse &&
+            CheckHover(
+                menu,
+                ScaleXKeepCentered(36.0f),
+                ScaleXKeepCentered(360.0f),
+                ScaleY(359.0f),
+                ScaleY(379.0f)
+            ) == 2;
+
+        const bool ownToggle =
+            (pad->NewKeyState.FKeys[6] && !pad->OldKeyState.FKeys[6]) ||
+            (displayPage &&
+                (linkClick ||
+                 (pad->NewState.Select && !pad->OldState.Select)));
+
+        if (ownToggle && currentInput == INPUT_STANDARD) {
+            if (menuSettings.active) {
+                menuSettings.active = false;
+                settingsNavigation.Reset();
+            }
             else {
-                menuSettings.active = ownToggle;
-                controllerSettings.active = !ownToggle;
+                menuSettings.active = true;
                 settingsOwnerPage = page;
                 settingsNavigation.Reset();
             }
+
             ClearInput();
             return true;
         }
-        if (!SettingsActive()) return false;
+
+        if (!menuSettings.active)
+            return false;
+
         if (GetEsc() || GetEscGamePadOnly()) {
-            controllerSettings.active = menuSettings.active = false; settingsNavigation.Reset();
+            menuSettings.active = false;
+            settingsNavigation.Reset();
             ClearInput();
             return true;
         }
-        GInputSettings& settings = menuSettings.active ? static_cast<GInputSettings&>(menuSettings) : controllerSettings;
-        if (menuSettings.active && ((pad->NewKeyState.home && !pad->OldKeyState.home) ||
-            (pad->NewState.ButtonSquare && !pad->OldState.ButtonSquare))) {
+
+        SettingsPanel& settings = menuSettings;
+
+        if ((pad->NewKeyState.home && !pad->OldKeyState.home) ||
+            (pad->NewState.ButtonSquare && !pad->OldState.ButtonSquare)) {
             menuSettings.RestoreSelected();
             return true;
         }
+
         const int count = static_cast<int>(settings.options.size());
-        const int navigation = settingsNavigation.Update(CTimer::m_snTimeInMillisecondsPauseMode,
-            pad->NewState.LeftStickX, pad->NewState.LeftStickY,
-            pad->NewState.DPadLeft || pad->NewKeyState.left,
-            pad->NewState.DPadRight || pad->NewKeyState.right,
-            pad->NewState.DPadUp || pad->NewKeyState.up,
-            pad->NewState.DPadDown || pad->NewKeyState.down);
-        if (navigation) menu->m_bShowMouse = false;
-        if (navigation == 3 || GetWheelUp()) settings.MoveSelection(-1);
-        if (navigation == 4 || GetWheelDown()) settings.MoveSelection(1);
+
+        const int navigation =
+            settingsNavigation.Update(
+                CTimer::m_snTimeInMillisecondsPauseMode,
+                pad->NewState.LeftStickX,
+                pad->NewState.LeftStickY,
+                pad->NewState.DPadLeft || pad->NewKeyState.left,
+                pad->NewState.DPadRight || pad->NewKeyState.right,
+                pad->NewState.DPadUp || pad->NewKeyState.up,
+                pad->NewState.DPadDown || pad->NewKeyState.down
+            );
+
+        if (navigation)
+            menu->m_bShowMouse = false;
+
+        if (navigation == 3 || GetWheelUp())
+            settings.MoveSelection(-1);
+
+        if (navigation == 4 || GetWheelDown())
+            settings.MoveSelection(1);
+
         if ((pad->NewKeyState.pgup && !pad->OldKeyState.pgup) ||
-            (pad->NewState.LeftShoulder1 && !pad->OldState.LeftShoulder1)) settings.MoveSelection(-1, true);
+            (pad->NewState.LeftShoulder1 && !pad->OldState.LeftShoulder1))
+            settings.MoveSelection(-1, true);
+
         if ((pad->NewKeyState.pgdn && !pad->OldKeyState.pgdn) ||
-            (pad->NewState.RightShoulder1 && !pad->OldState.RightShoulder1)) settings.MoveSelection(1, true);
+            (pad->NewState.RightShoulder1 && !pad->OldState.RightShoulder1))
+            settings.MoveSelection(1, true);
+
         const int first = settings.selection / 7 * 7;
-        int edit = navigation == 1 ? -1 : navigation == 2 || GetEnter() ? 1 : 0;
-        if (settingsNavigation.Repeated() && !settings.Repeatable(settings.selection)) edit = 0;
+
+        int edit =
+            navigation == 1 ? -1 :
+            navigation == 2 || GetEnter() ? 1 : 0;
+
+        if (settingsNavigation.Repeated() &&
+            !settings.Repeatable(settings.selection))
+            edit = 0;
+
         if (menu->m_bShowMouse) {
             for (int i = first; i < std::min(first + 7, count); ++i) {
                 float y = ScaleY(116.0f + (i - first) * 30.0f);
-                if (CheckHover(menu, ScaleXKeepCentered(52.0f), ScaleXKeepCentered(588.0f), y, y + ScaleY(25.0f)) == 2) {
+
+                if (CheckHover(
+                        menu,
+                        ScaleXKeepCentered(52.0f),
+                        ScaleXKeepCentered(588.0f),
+                        y,
+                        y + ScaleY(25.0f)
+                    ) == 2) {
+
                     settings.selection = i;
-                    // Labels select without changing values. Explicit value halves
-                    // allow mouse-only decrement as well as increment.
+
                     if (menu->m_nMousePosX >= ScaleXKeepCentered(454.0f))
-                        edit = menu->m_nMousePosX < ScaleXKeepCentered(518.0f) ? -1 : 1;
+                        edit =
+                            menu->m_nMousePosX < ScaleXKeepCentered(518.0f)
+                                ? -1
+                                : 1;
                 }
             }
-            if (CheckHover(menu, ScaleXKeepCentered(52.0f), ScaleXKeepCentered(174.0f), ScaleY(337.0f), ScaleY(354.0f)) == 2)
+
+            if (CheckHover(
+                    menu,
+                    ScaleXKeepCentered(52.0f),
+                    ScaleXKeepCentered(174.0f),
+                    ScaleY(337.0f),
+                    ScaleY(354.0f)
+                ) == 2)
                 settings.MoveSelection(-1, true);
-            if (CheckHover(menu, ScaleXKeepCentered(440.0f), ScaleXKeepCentered(588.0f), ScaleY(337.0f), ScaleY(354.0f)) == 2)
+
+            if (CheckHover(
+                    menu,
+                    ScaleXKeepCentered(440.0f),
+                    ScaleXKeepCentered(588.0f),
+                    ScaleY(337.0f),
+                    ScaleY(354.0f)
+                ) == 2)
                 settings.MoveSelection(1, true);
-            if (CheckHover(menu, ScaleXKeepCentered(52.0f), ScaleXKeepCentered(190.0f), ScaleY(383.0f), ScaleY(401.0f)) == 2) {
-                controllerSettings.active = menuSettings.active = false;
-                settingsNavigation.Reset(); ClearInput(); return true;
+
+            if (CheckHover(
+                    menu,
+                    ScaleXKeepCentered(52.0f),
+                    ScaleXKeepCentered(190.0f),
+                    ScaleY(383.0f),
+                    ScaleY(401.0f)
+                ) == 2) {
+
+                menuSettings.active = false;
+                settingsNavigation.Reset();
+                ClearInput();
+                return true;
             }
         }
-        if (edit && settings.Change(edit)) {
-            if (!menuSettings.active) {
-                prefsConfigSetup = controllerSettings.Read(0, 1) - 1;
-                prefsVibration = controllerSettings.Read(1) != 0;
-                configLayout = 0;
-                // Selecting which pad to edit is panel state, not a GInput edit.
-                if (strcmp(settings.options[settings.selection].section, "SkyUI")) SetFocus();
-            }
+
+        if (edit)
+            settings.Change(edit);
+
 #ifdef GTAVC
-            updateItemPoly = true;
-            updateBackPoly = true;
+        updateItemPoly = true;
+        updateBackPoly = true;
 #endif
-        }
-        previousTimeInMilliseconds = CTimer::m_snTimeInMillisecondsPauseMode;
+
+        previousTimeInMilliseconds =
+            CTimer::m_snTimeInMillisecondsPauseMode;
+
         return true;
     }
-
     static inline void DrawControllerSettings(CMenuManager*) {
-        GInputSettings& settings = menuSettings.active ? static_cast<GInputSettings&>(menuSettings) : controllerSettings;
+        SettingsPanel& settings = menuSettings;
         CFont::SetAlphaFade(255.0f);
         CFont::SetSlant(0.0f);
 #ifdef GTASA
@@ -1464,11 +1650,8 @@ static inline bool modLoaderTabHitboxesValid = false;
         CFont::SetWrapx(SCREEN_WIDTH);
         CFont::SetDropShadowPosition(0);
         CFont::SetColor(CRGBA(225, 225, 225, 255));
-        PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(68.0f), menuSettings.active ? "SkyUI options" : "GInput settings - Player " + std::to_string(settings.selectedPad));
-        if (settings.path.empty()) {
-            PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(116.0f), "GInput 1.11 and its INI are required.");
-        } else {
-            const int count = static_cast<int>(settings.options.size());
+        PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(68.0f), "SkyUI options");
+const int count = static_cast<int>(settings.options.size());
             const int first = settings.selection / 7 * 7;
             for (int i = first; i < std::min(first + 7, count); ++i) {
                 float y = ScaleY(116.0f + (i - first) * 30.0f);
@@ -1489,7 +1672,6 @@ static inline bool modLoaderTabHitboxesValid = false;
             PrintPlain(ScaleXKeepCentered(240.0f), ScaleY(337.0f), "Page " + std::to_string(first / 7 + 1) + " / " + std::to_string((count + 6) / 7));
             PrintPlain(ScaleXKeepCentered(440.0f), ScaleY(337.0f), "Next page >");
             PrintPlain(ScaleXKeepCentered(210.0f), ScaleY(386.0f), settings.status);
-        }
         if (menuSettings.active) {
             CFont::SetScale(ScaleX(0.28f), ScaleY(0.65f));
             PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(353.0f), ShowControllerPrompts() ?
@@ -1529,7 +1711,70 @@ static inline bool modLoaderTabHitboxesValid = false;
     // FEDS_SE / FEDS_BA / FEDSBAC are SkyUI helper-state aliases,
     // not the localized GXT entries themselves.
 
-    static inline const plugin::char_t* GetGtaHelperText(
+        static inline void LogMeasuredHelperState(
+        const std::string& key,
+        const char* path,
+        const plugin::char_t* nativeText,
+        const plugin::char_t* returnedText
+    ) {
+        static std::string seen[64];
+        static size_t seenCount = 0;
+
+        const std::string native =
+            nativeText ? nativeText : "";
+
+        const std::string returned =
+            returnedText ? returnedText : "";
+
+        const bool nativeToken =
+            native.find('~') != std::string::npos;
+
+        const bool returnedToken =
+            returned.find('~') != std::string::npos;
+
+        char buffer[1024];
+
+        sprintf_s(
+            buffer,
+            "[HELPER] key=%s path=%s promptMode=%d hasPad=%d layout=%d nativeToken=%d returnedToken=%d native=\"%.100s\" returned=\"%.100s\"",
+            key.c_str(),
+            path ? path : "-",
+            skyMenuOptions.promptMode,
+            HasPadInHands() ? 1 : 0,
+            GetLiveControllerLayout(),
+            nativeToken ? 1 : 0,
+            returnedToken ? 1 : 0,
+            native.c_str(),
+            returned.c_str()
+        );
+
+        const std::string entry = buffer;
+
+        for (size_t i = 0; i < seenCount; ++i) {
+            if (seen[i] == entry)
+                return;
+        }
+
+        if (seenCount >= 64)
+            return;
+
+        seen[seenCount++] = entry;
+
+        FILE* file = nullptr;
+
+        if (
+            fopen_s(
+                &file,
+                "SkyUI_HelperSprites.log",
+                "a"
+            ) == 0 &&
+            file
+        ) {
+            fprintf(file, "%s\n", buffer);
+            fclose(file);
+        }
+    }
+static inline const plugin::char_t* GetGtaHelperText(
         const std::string& key
     ) {
         const char* gxtKey = key.c_str();
@@ -1571,7 +1816,18 @@ static inline bool modLoaderTabHitboxesValid = false;
         // Controller mode belongs entirely to GTA/GInput.
         // Preserve native ~...~ control codes so GInput can
         // select the correct physical controller glyph.
-        if (ShowControllerPrompts()) {
+        const bool navigationHelper =
+            key == "FE_HLPG" ||
+            key == "FE_HLPI" ||
+            key == "FE_HLPO" ||
+            key == "FEDS_AM";
+
+        const bool controllerOwnsHelper =
+            navigationHelper
+                ? ShowControllerNavigationPrompts()
+                : ShowControllerPrompts();
+
+        if (controllerOwnsHelper) {
             /*
              * Controller helpers normally remain GTA/GInput-owned.
              *
@@ -1584,16 +1840,27 @@ static inline bool modLoaderTabHitboxesValid = false;
              *
              * Layout 2 remains completely native/GInput-owned.
              */
-            const bool layout1Back =
-                GetLiveControllerLayout() == 1 &&
-                (
-                    key == "FE_HLPE" ||
-                    key == "FEDS_BA" ||
-                    key == "FEDSBAC"
-                );
+            // SkyUI owns the BACK glyph in both controller layouts.
+            //
+            // Layout 1 -> CTRBTN_Y / Triangle
+            // Layout 2 -> CTRBTN_B / Circle
+            //
+            // Do not return nativeText for either layout here,
+            // otherwise GTA/GInput can draw a second BACK glyph.
+            const bool skyUiBack =
+                key == "FE_HLPE" ||
+                key == "FEDS_BA" ||
+                key == "FEDSBAC";
 
-            if (!layout1Back)
+            if (!skyUiBack) {
+                LogMeasuredHelperState(
+                    key,
+                    "NATIVE",
+                    nativeText,
+                    nativeText);
+
                 return nativeText;
+            }
         }
 
         // PC mode belongs entirely to SkyUI.
@@ -1620,6 +1887,12 @@ static inline bool modLoaderTabHitboxesValid = false;
 
             ++pos;
         }
+
+        LogMeasuredHelperState(
+            key,
+            "STRIPPED",
+            nativeText,
+            cleanText.c_str());
 
         return cleanText.c_str();
     }
@@ -1709,7 +1982,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         }
 #endif
         if (!KnownMenu(_this)) {
-            controllerSettings.active = menuSettings.active = false;
+            menuSettings.active = false;
             settingsNavigation.Reset();
             return;
         }
@@ -2062,7 +2335,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 
         switch (action) {
             case MENUACTION_CONTROLLER_CONFIG:
-                if (!ginput) { str = textLoader.Get("SK_NOGI"); break; }
+                if (!SkyControllerSystemAvailable()) { str = textLoader.Get("SK_NOGI"); break; }
 #ifdef GTASA
                 str = plugin::FormatStatic("%s %d", textLoader.Get("FEC_SET"), prefsConfigSetup + 1);
 #else
@@ -2073,7 +2346,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 str = prefsDisplayOnFootInCar ? textLoader.Get("FEC_INC") : textLoader.Get("FEC_ONF");
                 break;
             case MENUACTION_CONTROLLER_VIBRATION:
-                if (!ginput) { str = textLoader.Get("SK_NOGI"); break; }
+                if (!SkyControllerSystemAvailable()) { str = textLoader.Get("SK_NOGI"); break; }
                 str = prefsVibration ? textLoader.Get("FEM_ON") : textLoader.Get("FEM_OFF");
                 break;
 #ifdef GTASA
@@ -2205,14 +2478,18 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 return 1;
 #endif
             case MENUACTION_CONTROLLER_CONFIG:
-                if (!ginput || controllerSettings.path.empty()) return 1;
+                if (!SkyControllerSystemAvailable()) return 1;
                 {
-                    const auto& option = controllerSettings.options[0];
-                    int next = controllerSettings.Read(0, 1) + (arrows < 0 ? -1 : 1);
-                    if (next < option.min) next = option.max;
-                    if (next > option.max) next = option.min;
-                    if (controllerSettings.Write(0, next, 1)) {
+                    int next =
+                        (static_cast<int>(prefsConfigSetup) + 1) +
+                        (arrows < 0 ? -1 : 1);
+
+                    if (next < 1) next = 2;
+                    if (next > 2) next = 1;
+                    {
                         prefsConfigSetup = next - 1;
+
+
                         configLayout = 0;
                         SetFocus();
                     }
@@ -2222,8 +2499,10 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 prefsDisplayOnFootInCar ^= true;
                 return 1;
             case MENUACTION_CONTROLLER_VIBRATION:
-                if (ginput && controllerSettings.Write(1, !prefsVibration)) {
+                {
                     prefsVibration = !prefsVibration;
+
+
                     SetFocus();
                 }
                 return 1;
@@ -2513,7 +2792,74 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
     }
 
 #ifdef GTASA
-    static inline bool DrawPcHelpPrompt(
+        // Global size for every custom SkyUI helper-button sprite.
+    static constexpr float SKY_HELPER_SPRITE_SIZE = 13.65f;
+static constexpr float SKY_HELPER_SPRITE_GAP = 2.0f;
+static constexpr float SKY_HELPER_TEXT_GAP = 4.0f;
+    static inline void LogSkyControllerHelper(
+        const char* path,
+        const std::string& key,
+        int32_t sprite,
+        float drawX,
+        float iconY,
+        float iconSize
+    ) {
+        static FILE* logFile = nullptr;
+
+        if (!logFile) {
+            logFile = fopen(
+                "skyui-helper-runtime.log",
+                "a"
+            );
+
+            if (logFile) {
+                fprintf(
+                    logFile,
+                    "\n=== SkyUI helper runtime session ===\n"
+                );
+                fflush(logFile);
+            }
+        }
+
+        if (!logFile)
+            return;
+
+        fprintf(
+            logFile,
+            "%s key=%s sprite=%d family=%s layout=%d "
+            "x=%.4f y=%.4f size=%.4f\n",
+            path,
+            key.c_str(),
+            sprite,
+            controllerPlayStationButtons ? "PS3" : "X360",
+            (
+                (
+                    (prefsConfigSetup + 1)
+                ) == 2
+                    ? 2
+                    : 1
+            ),
+            drawX,
+            iconY,
+            iconSize
+        );
+
+        fflush(logFile);
+    }
+    static inline void DrawSkyHelperSprite(
+        CSprite2d& sprite,
+        float x,
+        float y,
+        float size
+    ) {
+        sprite.Draw(
+            x,
+            y,
+            size,
+            size,
+            CRGBA(255, 255, 255, GetAlpha(255)));
+    }
+static inline bool DrawPcHelpPrompt(
         const std::string& key,
         float anchorX,
         float y,
@@ -2627,9 +2973,9 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             return false;
         }
 
-        const float iconSize = ScaleY(13.0f);
-        const float iconGap  = ScaleX(2.0f);
-        const float textGap  = ScaleX(4.0f);
+        const float iconSize = ScaleY(SKY_HELPER_SPRITE_SIZE);
+        const float iconGap  = ScaleX(SKY_HELPER_SPRITE_GAP);
+        const float textGap  = ScaleX(SKY_HELPER_TEXT_GAP);
 
         CFont::SetScaleForCurrentlanguage(
             ScaleX(0.32f * skyMenuOptions.helpScale),
@@ -2653,12 +2999,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         const float iconY = y - ScaleY(1.0f);
 
         for (int32_t n = 0; n < spriteCount; ++n) {
-            pcbtnsSprites[sprites[n]].Draw(
-                drawX,
-                iconY,
-                iconSize,
-                iconSize,
-                CRGBA(255, 255, 255, GetAlpha(255)));
+            DrawSkyHelperSprite(pcbtnsSprites[sprites[n]], drawX, iconY, iconSize);
 
             drawX += iconSize;
 
@@ -2674,13 +3015,11 @@ const float labelWidth = CFont::GetStringWidth(label, true);
 #endif
 
     static inline int32_t GetLiveControllerLayout() {
-        const int32_t controlsSet =
-            controllerSettings.path.empty()
-                ? (prefsConfigSetup + 1)
-                : controllerSettings.Read(0, 1);
-
-        return controlsSet == 2 ? 2 : 1;
+        return prefsConfigSetup == PAD_IV_CONTROLS_MODE ? 2 : 1;
     }
+
+    // TEMP DIAGNOSTIC: helper-sprite routing only.
+
 
     static inline bool IsLayout1BackHelper(
         const std::string& key
@@ -2692,16 +3031,44 @@ const float labelWidth = CFont::GetStringWidth(label, true);
     }
 
     static inline bool ShouldDrawControllerHelpPrompt(
-        const std::string& key,
-        bool allowModConfig
-    ) {
-        if (allowModConfig && key == "SK_MODL")
-            return true;
+    const std::string& key,
+    bool controllerMode
+) {
+    if (!controllerMode)
+        return false;
 
-        return
-            GetLiveControllerLayout() == 1 &&
-            IsLayout1BackHelper(key);
-    }
+    // SkyUI now owns the complete controller helper legend.
+    //
+    // Every helper listed here is resolved by
+    // DrawControllerHelpPrompt() and rendered through
+    // DrawSkyHelperSprite(), so all controller glyphs use the
+    // same global helper sprite sizing/scaling system.
+    //
+    // GInput is optional and is no longer required to inject
+    // native ~...~ glyphs for these menu helpers.
+
+    return
+        key == "FE_HLPH" ||   // Select
+        key == "FE_HLPE" ||   // Back
+        key == "FEDS_SE" ||   // Select alias
+        key == "FEDS_BA" ||   // Back alias
+        key == "FEDSBAC" ||   // Back alias
+
+        key == "FE_HLPG" ||   // Move
+        key == "FE_HLPI" ||   // Move
+        key == "FEDS_AM" ||   // Move alias
+
+        key == "FE_HLPA" ||   // Legend on/off
+        key == "FE_HLPB" ||   // Zoom in/out
+        key == "FE_HLPC" ||   // Target on/off
+        key == "FE_HLPO" ||   // Scroll
+        key == "FE_HLPT" ||   // Blip menu
+        key == "FE_HLPF" ||   // Gallery scroll
+        key == "FE_HLPM" ||   // Delete
+
+        key == "FE_HLPW" ||   // Save photo
+        key == "SK_MODL";     // ModLoader helper
+}
 
     static inline bool DrawControllerHelpPrompt(
         const std::string& key,
@@ -2710,25 +3077,30 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         bool orientRight
     ) {
         /*
-         * CONTROLLER HELPER ARCHITECTURE
-         *
-         * Input mode:
-         *     ShowControllerPrompts()
+         * SKYUI CONTROLLER HELPER RENDERER
          *
          * Controller family:
          *     controllerPlayStationButtons
          *
          * Controller layout:
-         *     live GInput ControlsSet
+         *     GetLiveControllerLayout()
          *
-         * Helper key:
-         *     action/text only
-         *
-         * The helper key must NEVER decide which controller
-         * layout is active.
+         * All glyph geometry passes through:
+         *     SKY_HELPER_SPRITE_SIZE
+         *     SKY_HELPER_SPRITE_GAP
+         *     SKY_HELPER_TEXT_GAP
          */
 
-        if (!ShowControllerPrompts())
+        const bool forcedControllerNavigation =
+            skyMenuOptions.promptMode == 2 &&
+            (
+                key == "FE_HLPG" ||
+                key == "FE_HLPI" ||
+                key == "FE_HLPO" ||
+                key == "FEDS_AM"
+            );
+
+        if (!forcedControllerNavigation && !ShowControllerPrompts())
             return false;
 
         auto& sprites =
@@ -2744,78 +3116,245 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         if (!available)
             return false;
 
-        int32_t sprite = -1;
+        const int32_t layout = GetLiveControllerLayout();
+
+        const int32_t* helperSprites = nullptr;
+        int32_t spriteCount = 0;
         const char* label = nullptr;
+
+        static const int32_t moveSprites[] = {
+            CTRBTN_UP,
+            CTRBTN_DOWN,
+            CTRBTN_LEFT,
+            CTRBTN_RIGHT
+        };
+
+        static const int32_t horizontalSprites[] = {
+            CTRBTN_LEFT,
+            CTRBTN_RIGHT
+        };
+
+        static const int32_t zoomSprites[] = {
+            CTRBTN_L2,
+            CTRBTN_R2
+        };
+
+        static const int32_t legendSprites[] = {
+            CTRBTN_L1
+        };
+
+        static const int32_t modConfigSprites[] = {
+            CTRBTN_L1
+        };
+
+        static const int32_t selectSprites[] = {
+            CTRBTN_A
+        };
+
+        /*
+         * MAP TARGET ON/OFF
+         *
+         * Xbox        -> A
+         * PlayStation -> Cross
+         */
+        static const int32_t mapTargetSprites[] = {
+            CTRBTN_A
+        };
+
+        /*
+         * MAP BLIP MENU
+         *
+         * Xbox        -> X
+         * PlayStation -> Square
+         */
+        static const int32_t mapBlipMenuSprites[] = {
+            CTRBTN_X
+        };
+
+        static const int32_t backLayout1Sprites[] = {
+            CTRBTN_Y
+        };
+
+        static const int32_t backLayout2Sprites[] = {
+            CTRBTN_B
+        };
+        static const int32_t savePhotoSprites[] = {
+            CTRBTN_X
+        };
+
+        static const int32_t controllerDeleteSprites[] = {
+            CTRBTN_A
+        };
+
+        /*
+         * MOVE / NAVIGATION
+         */
+        if (
+            key == "FE_HLPG" ||
+            key == "FE_HLPI" ||
+            key == "FEDS_AM"
+        ) {
+            helperSprites = moveSprites;
+            spriteCount = 4;
+            label = GetGtaHelperText(key);
+        }
+
+        /*
+         * SCROLL
+         */
+        else if (
+            key == "FE_HLPO" ||
+            key == "FE_HLPF"
+        ) {
+            helperSprites = horizontalSprites;
+            spriteCount = 2;
+            label = GetGtaHelperText(key);
+        }
 
         /*
          * SELECT
-         *
-         * FEDS_SE is SkyUI's helper-state alias for FE_HLPH.
-         *
-         * SELECT is independent of controller layout.
          */
-        if (
+        else if (
             key == "FE_HLPH" ||
             key == "FEDS_SE"
         ) {
-            sprite = CTRBTN_A;
-            label = TheText.Get("FE_HLPH");
+            helperSprites = selectSprites;
+            spriteCount = 1;
+            label = GetGtaHelperText("FE_HLPH");
         }
 
         /*
          * BACK
          *
-         * All Back aliases represent the same logical action.
-         *
-         * The physical button is selected exclusively from
-         * the live GInput ControlsSet.
+         * Layout 1 -> Y / Triangle
+         * Layout 2 -> B / Circle
          */
         else if (
             key == "FE_HLPE" ||
-            key == "FE_HLPW" ||
             key == "FEDS_BA" ||
-            key == "FEDSBAC"
+            key == "FEDSBAC" ||
+            key == "FE_HLPS" ||
+            key == "FEDS_ST"
         ) {
-            const int32_t layout = GetLiveControllerLayout();
-
             if (layout == 2) {
-                sprite = CTRBTN_B;
+                helperSprites = backLayout2Sprites;
             }
             else {
-                sprite = CTRBTN_Y;
+                helperSprites = backLayout1Sprites;
             }
 
-            /*
-             * Back text is always the Back helper.
-             *
-             * Layout does not alter the localized action string.
-             */
+            spriteCount = 1;
             label = GetGtaHelperText("FE_HLPE");
+        }
+
+                /*
+         * SAVE CAMERA PHOTOS
+         *
+         * Xbox        -> X
+         * PlayStation -> Square
+         */
+        else if (key == "FE_HLPW") {
+            helperSprites = savePhotoSprites;
+            spriteCount = 1;
+            label = GetGtaHelperText(key);
+        }
+
+        /*
+         * GALLERY DELETE
+         *
+         * ProcessGallery() uses GetEnter().
+         * Controller GetEnter() is ButtonCross.
+         *
+         * Xbox        -> A
+         * PlayStation -> Cross
+         */
+        else if (key == "FE_HLPM") {
+            helperSprites = controllerDeleteSprites;
+            spriteCount = 1;
+            label = GetGtaHelperText(key);
+        }
+/*
+         * LEGEND ON/OFF
+         */
+        else if (key == "FE_HLPA") {
+            helperSprites = legendSprites;
+            spriteCount = 1;
+            label = GetGtaHelperText(key);
+        }
+
+        /*
+         * ZOOM IN/OUT
+         */
+        else if (key == "FE_HLPB") {
+            helperSprites = zoomSprites;
+            spriteCount = 2;
+            label = GetGtaHelperText(key);
+        }
+
+        /*
+         * MAP TARGET ON/OFF
+         */
+        else if (key == "FE_HLPC") {
+            helperSprites = mapTargetSprites;
+            spriteCount = 1;
+            label = GetGtaHelperText(key);
+        }
+
+        /*
+         * MAP BLIP MENU
+         */
+        else if (key == "FE_HLPT") {
+            helperSprites = mapBlipMenuSprites;
+            spriteCount = 1;
+            label = GetGtaHelperText(key);
         }
 
         /*
          * MOD CONFIG
-         *
-         * Physical LeftShoulder1 in both GInput layouts.
          */
         else if (key == "SK_MODL") {
-            sprite = CTRBTN_L1;
+            helperSprites = modConfigSprites;
+            spriteCount = 1;
             label = "MOD CONFIG";
         }
 
         /*
-         * Everything else remains on GTA's native helper path.
+         * Unknown/unverified controller action.
          *
-         * This is important: navigation helpers such as FE_HLPG,
-         * FE_HLPI, FE_HLPA, etc. retain their native controller
-         * control-code semantics.
+         * Leave it on the native path until its physical mapping
+         * is verified instead of inventing a button assignment.
          */
         else {
             return false;
         }
 
-        const float iconSize = ScaleY(13.0f);
-        const float textGap  = ScaleX(4.0f);
+        if (!helperSprites || spriteCount <= 0 || !label)
+            return false;
+
+        // SkyUI owns the controller sprite; remove native glyph tokens.
+        std::string skyCleanHelperLabel(label);
+
+        for (size_t pos = 0; pos < skyCleanHelperLabel.size();) {
+            if (skyCleanHelperLabel[pos] == '~') {
+                const size_t close = skyCleanHelperLabel.find('~', pos + 1);
+                if (close != std::string::npos) {
+                    skyCleanHelperLabel.erase(pos, close - pos + 1);
+                    continue;
+                }
+            }
+            ++pos;
+        }
+
+        label = skyCleanHelperLabel.c_str();
+
+        const float iconSize =
+            ScaleY(SKY_HELPER_SPRITE_SIZE);
+
+        const float iconGap =
+            ScaleX(SKY_HELPER_SPRITE_GAP);
+
+        const float textGap =
+            ScaleX(SKY_HELPER_TEXT_GAP);
 
         CFont::SetScaleForCurrentlanguage(
             ScaleX(0.32f * skyMenuOptions.helpScale),
@@ -2824,8 +3363,14 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         const float labelWidth =
             CFont::GetStringWidth(label, true);
 
+        const float iconsWidth =
+            iconSize * static_cast<float>(spriteCount) +
+            iconGap * static_cast<float>(spriteCount - 1);
+
         const float totalWidth =
-            iconSize + textGap + labelWidth;
+            iconsWidth +
+            textGap +
+            labelWidth;
 
         float drawX =
             orientRight
@@ -2835,14 +3380,40 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         const float iconY =
             y - ScaleY(1.0f);
 
-        sprites[sprite].Draw(
-            drawX,
-            iconY,
-            iconSize,
-            iconSize,
-            CRGBA(255, 255, 255, GetAlpha(255)));
+        for (int32_t i = 0; i < spriteCount; ++i) {
+            const int32_t sprite = helperSprites[i];
 
-        drawX += iconSize + textGap;
+            if (
+                sprite < 0 ||
+                sprite >= NUM_CONTROLLER_BTNS
+            ) {
+                return false;
+            }
+
+            LogSkyControllerHelper(
+                "ACTION",
+                key,
+                sprite,
+                drawX,
+                iconY,
+                iconSize);
+
+            DrawSkyHelperSprite(
+                sprites[sprite],
+                drawX,
+                iconY,
+                iconSize);
+
+            drawX += iconSize;
+
+            if (i + 1 < spriteCount)
+                drawX += iconGap;
+        }
+
+        drawX += textGap;
+
+        CFont::SetColor(
+            CRGBA(150, 150, 150, GetAlpha(255)));
 
         CFont::PrintString(
             drawX,
@@ -2920,7 +3491,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
         CFont::SetScaleForCurrentlanguage(ScaleX(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
 
         CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha(255)));
-        CFont::SetColor(CRGBA(HUD_COLOUR_WHITE, GetAlpha(255)));
+        CFont::SetColor(CRGBA(150, 150, 150, GetAlpha(255)));
         CFont::SetFontStyle(FONT_MENU);
 
         // PS2 reference: help flanks the centered tabs, rather than sitting below them.
@@ -2954,8 +3525,16 @@ static inline void DrawHelpText(CMenuManager* _this) {
 #endif
             if (!it.empty()) {
                 #ifdef GTASA
+                const bool navigationHelper =
+                    it == "FE_HLPG" ||
+                    it == "FE_HLPI" ||
+                    it == "FE_HLPO" ||
+                    it == "FEDS_AM";
+
                 const bool controllerMode =
-                    ShowControllerPrompts();
+                    navigationHelper
+                        ? ShowControllerNavigationPrompts()
+                        : ShowControllerPrompts();
 
                 const bool promptDrawn =
                     controllerMode
@@ -3173,7 +3752,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
         CFont::SetScale(ScaleX(0.30f), ScaleY(0.62f));
         CFont::SetColor(CRGBA(225, 225, 225, GetAlpha()));
         if (skyMenuOptions.showGInputHint) PrintPlain(ScaleXKeepCentered(40.0f), ScaleY(364.0f), ShowControllerPrompts() ?
-            "Back/Select: GInput settings" : "F6 / click here: GInput settings");
+            "Back/Select: Controller settings" : "F6 / click here: Controller settings");
 
         CRGBA col = { 255, 255, 255, (uint8_t)GetAlpha(255) };
 
@@ -3934,6 +4513,75 @@ static inline void DrawHelpText(CMenuManager* _this) {
         return true;
     }
 
+#ifdef GTASA
+    // SKY_TAB_INTERNAL_TRACKING
+    // Tightens characters inside a tab label without changing glyph scale.
+    static constexpr float SKY_TAB_TRACKING = 0.0f;
+
+    static inline const plugin::char_t* GetSkyTabGlyph(unsigned char c) {
+        static plugin::char_t glyphs[256][2] = {};
+        static bool initialized = false;
+
+        if (!initialized) {
+            for (int32_t i = 1; i < 256; ++i)
+                glyphs[i][0] = static_cast<plugin::char_t>(i);
+
+            initialized = true;
+        }
+
+        return glyphs[c];
+    }
+
+    static inline float GetSkyTabTrackedWidth(const plugin::char_t* str) {
+        if (!str || !*str)
+            return 0.0f;
+
+        float width = 0.0f;
+        int32_t glyphCount = 0;
+
+        for (const unsigned char* p =
+                 reinterpret_cast<const unsigned char*>(str);
+             *p; ++p) {
+            width += CFont::GetStringWidth(
+                GetSkyTabGlyph(*p),
+                false
+            );
+            ++glyphCount;
+        }
+
+        if (glyphCount > 1)
+            width -= ScaleX(SKY_TAB_TRACKING * skyMenuOptions.tabScale) *
+                     static_cast<float>(glyphCount - 1);
+
+        return width;
+    }
+
+    static inline void PrintSkyTabTracked(
+        float x,
+        float y,
+        const plugin::char_t* str
+    ) {
+        if (!str)
+            return;
+
+        const float tracking =
+            ScaleX(SKY_TAB_TRACKING * skyMenuOptions.tabScale);
+
+        for (const unsigned char* p =
+                 reinterpret_cast<const unsigned char*>(str);
+             *p; ++p) {
+            const plugin::char_t* glyph = GetSkyTabGlyph(*p);
+
+            CFont::PrintString(x, y, glyph);
+
+            x += CFont::GetStringWidth(glyph, false);
+
+            if (p[1] != 0)
+                x -= tracking;
+        }
+    }
+#endif
+
     static inline float GetTotalTabsWidth(CMenuManager* _this, int32_t start) {
         float spacing = ScaleX(TABS_SPACING);
         float w = -spacing;
@@ -3949,7 +4597,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
             auto& tab = tabs[i];
 #ifdef GTASA
             const plugin::char_t* tabText =
-                (i == TAB_GRA) ? "GRAPHICS" : textLoader.Get(tab.str);
+                textLoader.Get(tab.str);
             w += CFont::GetStringWidth(tabText, false);
 #else
             w += CFont::GetStringWidth(textLoader.Get(tab.str), false);
@@ -4059,7 +4707,11 @@ static inline void DrawHelpText(CMenuManager* _this) {
             CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
             CFont::SetColor(c);
 
+#ifdef GTASA
+            PrintSkyTabTracked(x, y, str);
+#else
             CFont::PrintString(x, y, str);
+#endif
         }
     }
 
@@ -4139,6 +4791,8 @@ static inline void DrawHelpText(CMenuManager* _this) {
         if (saveMenuActive)
             return;
 
+        CFont::SetAlphaFade(255);
+
 #if defined(GTA3) || defined(GTAVC)
         CFont::SetPropOn();
         CFont::SetBackgroundOff();
@@ -4190,10 +4844,17 @@ static inline void DrawHelpText(CMenuManager* _this) {
         }
 #elif GTASA
         CFont::SetEdge(0);
-        CFont::SetDropShadowPosition(2);
+        CFont::SetDropShadowPosition(0);
         CFont::SetOrientation(ALIGN_LEFT);
         CFont::SetFontStyle(FONT_PRICEDOWN);
-        CFont::SetScale(ScaleY(0.5f * skyMenuOptions.tabScale), ScaleY(1.0f * skyMenuOptions.tabScale));
+        CFont::SetScale(
+    ScaleX(0.57f * skyMenuOptions.tabScale),
+    ScaleY(1.0f * skyMenuOptions.tabScale)
+);
+CFont::SetScaleForCurrentlanguage(
+    ScaleX(0.57f * skyMenuOptions.tabScale),
+    ScaleY(1.0f * skyMenuOptions.tabScale)
+);
 #endif
 
 #ifdef GTASA
@@ -4220,14 +4881,12 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
                 if (visibleIndex >= firstVisible && added < wantedCount) {
                     const plugin::char_t* str =
-                        (i == TAB_GRA)
-                            ? "GRAPHICS"
-                            : textLoader.Get(tabs.at(i).str);
+                        textLoader.Get(tabs.at(i).str);
 
                     if (added > 0)
                         width += ScaleX(TABS_SPACING);
 
-                    width += CFont::GetStringWidth(str, false);
+                    width += GetSkyTabTrackedWidth(str);
                     ++added;
                 }
 
@@ -4326,9 +4985,10 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
 #ifdef GTASA
             const plugin::char_t* str =
-                (i == TAB_GRA) ? "GRAPHICS" : textLoader.Get(tabs.at(i).str);
+                textLoader.Get(tabs.at(i).str);
 #else
-            const plugin::char_t* str = textLoader.Get(tabs.at(i).str);
+            const plugin::char_t* str =
+                textLoader.Get(tabs.at(i).str);
 #endif
 #if defined(GTA3) && !defined(LC01)
             CFont::SetScale(ScaleX(0.28f * skyMenuOptions.tabScale), ScaleY(0.54f * skyMenuOptions.tabScale));
@@ -4337,7 +4997,11 @@ static inline void DrawHelpText(CMenuManager* _this) {
             if (naturalWidth > availableWidth)
                 CFont::SetScale(ScaleX(0.28f * skyMenuOptions.tabScale) * availableWidth / naturalWidth, ScaleY(0.54f * skyMenuOptions.tabScale));
 #endif
+#ifdef GTASA
+            const float strWidth = GetSkyTabTrackedWidth(str);
+#else
             const float strWidth = CFont::GetStringWidth(str, false);
+#endif
             DrawOneTab(_this, i, currentX, y, str);
 #if !defined(GTA3) || defined(LC01)
             currentX += strWidth + spacing;
@@ -4360,11 +5024,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
         }
 #endif
 
-        if (!ginput && GInput_Load(&gInputPad)) {
-            ginput = true;
-            SkyGInputEvent(gInputPad, GINPUT_EVENT_REGISTER_SETTINGS_RELOAD_CALLBACK, reinterpret_cast<void*>(&SetGInputStuff));
-        }
-    }
+}
 
     static inline void Init() {
 #ifdef _DEBUG
@@ -4389,17 +5049,68 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
     static inline void InstallPrivateText() {
         auto getText = [](CText*, uint32_t, const char* key) SKY_FASTCALL_LAMBDA -> const plugin::char_t* {
-            return textLoader.Get(key);
+return textLoader.Get(key);
         };
-        for (uintptr_t site : SkyTextCalls) {
-            // Preserve another frontend mod's interception of this call.
-            if (*reinterpret_cast<const uint8_t*>(site) != 0xE8) continue;
-            const auto target = site + 5 + *reinterpret_cast<const int32_t*>(site + 1);
-            if (target != SkyTextTarget) continue;
-            plugin::patch::RedirectCall(site, LAMBDA(const plugin::char_t*, __fastcall, getText, CText*, uint32_t, const char*));
-        }
-    }
 
+#ifdef GTASA
+        FILE* audit = fopen(
+            "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_TextHookAudit.txt",
+            "w"
+        );
+#endif
+
+        for (uintptr_t site : SkyTextCalls) {
+            const uint8_t opcode =
+                *reinterpret_cast<const uint8_t*>(site);
+
+            uintptr_t target = 0;
+
+            if (opcode == 0xE8) {
+                target =
+                    site + 5 +
+                    *reinterpret_cast<const int32_t*>(site + 1);
+            }
+
+#ifdef GTASA
+            if (audit) {
+                fprintf(
+                    audit,
+                    "site=%08X opcode=%02X target=%08X expected=%08X %s\n",
+                    static_cast<unsigned>(site),
+                    static_cast<unsigned>(opcode),
+                    static_cast<unsigned>(target),
+                    static_cast<unsigned>(SkyTextTarget),
+                    (opcode == 0xE8 && target == SkyTextTarget)
+                        ? "HOOKED"
+                        : "SKIPPED"
+                );
+            }
+#endif
+
+            if (opcode != 0xE8)
+                continue;
+
+            if (target != SkyTextTarget)
+                continue;
+
+            plugin::patch::RedirectCall(
+                site,
+                LAMBDA(
+                    const plugin::char_t*,
+                    __fastcall,
+                    getText,
+                    CText*,
+                    uint32_t,
+                    const char*
+                )
+            );
+        }
+
+#ifdef GTASA
+        if (audit)
+            fclose(audit);
+#endif
+    }
     static inline void InitAfterRw() {
         if (initialised)
             return;
@@ -4409,6 +5120,8 @@ static inline void DrawHelpText(CMenuManager* _this) {
 #endif
 
         CheckForExternalScripts();
+
+        // Install SkyUI-private text resolution before frontend text refresh.
         UpdateText(&FrontEndMenuManager);
         InstallPrivateText();
 
@@ -4626,6 +5339,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
         // Graphics is exposed as its own SkyUI tab rather than through
         // the old ADVANCED row on Display.
+        strcpy(aScreens[MENUPAGE_DISPLAY_ADVANCED].m_ScreenName, "SK_GRA");
         aScreens[MENUPAGE_DISPLAY_ADVANCED].m_nParentEntry = 0;
 
         // Insert ASPECT RATIO after CUTSCENE BORDERS while preserving
@@ -4665,7 +5379,12 @@ static inline void DrawHelpText(CMenuManager* _this) {
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nTargetMenu = MENUPAGE_NONE;
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nX = 0;
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nY = 0;
-        strcpy(aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_EntryName, "FESZ_CA");
+        // Load Game uses the normal SkyUI BACK helper.
+        // Disable the redundant native CANCEL menu entry.
+        aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_EntryName[0] = '\0';
+        aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nAction = MENUACTION_NOTHING;
+        aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nTargetMenu = MENUPAGE_NONE;
+        aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nSaveSlot = 0;
         aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nAlign = 0;
         aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nX = 0;
         aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nY = 0;
@@ -4681,6 +5400,49 @@ static inline void DrawHelpText(CMenuManager* _this) {
         aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_nY = 0;
 #endif
 
+
+        // STAGE3H_STANDALONE_CONTROLLER_MENU
+        //
+        // Match the Controller-PC structure used when GInput is present:
+        //
+        //   0 - Redefine Controls
+        //   1 - Mouse Settings
+        //   2 - Controller
+        //   3 - Restore Defaults
+        //
+        // Keep Mouse and Controller as genuinely separate menu pages.
+
+#ifdef GTASA
+        // Redefine Controls
+        strcpy(aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[0].m_EntryName, "FEC_RED");
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[0].m_nTargetMenu = MENUPAGE_REDEFINE_CONTROLS;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[0].m_nAction = MENUACTION_CHANGEMENU;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[0].m_nSaveSlot = 11;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[0].pad = 0;
+
+        // Mouse Settings
+        strcpy(aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_EntryName, "FEC_MOU");
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_nTargetMenu = MENUPAGE_MOUSE_SETTINGS;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_nAction = MENUACTION_CHANGEMENU;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_nSaveSlot = 11;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].pad = 0;
+
+        // Controller / Gamepad
+        strcpy(aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_EntryName, "SKCTRL");
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_nTargetMenu = MENUPAGE_CONTROLLER_PS2;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_nAction = MENUACTION_CHANGEMENU;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_nSaveSlot = 11;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].pad = 0;
+
+        // Restore Defaults
+        strcpy(aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_EntryName, "FET_DEF");
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_nTargetMenu = MENUPAGE_NONE;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_nAction = MENUACTION_RESTOREDEF;
+#else
+        // Existing non-SA behavior.
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_nTargetMenu = MENUPAGE_MOUSE_SETTINGS;
+        aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_nAction = MENUACTION_CHANGEMENU;
+
         strcpy(aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_EntryName, "FET_CTL");
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_nTargetMenu = MENUPAGE_CONTROLLER_PS2;
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_nAction = MENUACTION_CHANGEMENU;
@@ -4688,26 +5450,41 @@ static inline void DrawHelpText(CMenuManager* _this) {
         strcpy(aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_EntryName, "FET_DEF");
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_nTargetMenu = MENUPAGE_NONE;
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_nAction = MENUACTION_RESTOREDEF;
+#endif
 
-#ifndef GTA3
+#ifdef GTAVC
+        // Preserve the original VC Controller-PC positioning.
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[0].m_nX = 320;
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[0].m_nY = 160;
 
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_nX = 0;
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[1].m_nY = 0;
+
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_nX = 0;
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[2].m_nY = 0;
+
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_nX = 0;
         aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[3].m_nY = 0;
 #endif
 
 #ifdef GTASA
-        // Two-column rows: centering Configuration at x=320 collides with its
-        // right-aligned Mouse + Keys/Joypad value in the native renderer.
+        // STAGE3H_CONTROLLER_PC_VISUAL_LAYOUT
+        //
+        // Standalone layout matching the GInput-style Controller menu:
+        //
+        //   Redefine Controls
+        //   Mouse Settings
+        //   Controller
+        //   Restore Defaults
+        //
+        // All four entries use real coordinates so none can be suppressed
+        // by SkyUI/native zero-position handling.
+
         for (int i = 0; i < 4; ++i) {
             auto& entry = aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[i];
+
             entry.m_nX = 72;
-            entry.m_nY = 160 + i * 32;
+            entry.m_nY = 160 + (i * 32);
             entry.m_nAlign = 1;
         }
 #endif
@@ -4839,7 +5616,10 @@ static inline void DrawHelpText(CMenuManager* _this) {
         const char* x360btnsPath =
             GAME_PATH((char*)"models\\x360btns.txd");
 
-        if (plugin::FileExists(x360btnsPath)) {
+        // Do not pre-check the physical GTA root path here.
+        // CTxdStore::LoadTxd() must get the models request so ModLoader
+        // can resolve GInput's models\x360btns.txd.
+        {
             x360btnsTxdSlot =
                 CTxdStore::AddTxdSlot("skyui_x360btns");
 
@@ -4870,7 +5650,10 @@ static inline void DrawHelpText(CMenuManager* _this) {
         const char* ps3btnsPath =
             GAME_PATH((char*)"models\\ps3btns.txd");
 
-        if (plugin::FileExists(ps3btnsPath)) {
+        // Do not pre-check the physical GTA root path here.
+        // CTxdStore::LoadTxd() must get the models request so ModLoader
+        // can resolve GInput's models\ps3btns.txd.
+        {
             ps3btnsTxdSlot =
                 CTxdStore::AddTxdSlot("skyui_ps3btns");
 
@@ -4900,11 +5683,6 @@ static inline void DrawHelpText(CMenuManager* _this) {
 #endif
 
 #undef SKY_LOAD
-        if (ginput) {
-            controllerSettings.Init(*_GInput_HandlePtr());
-            SetGInputStuff();
-        }
-
 #ifdef GTASA
         if (!GalleryDirectory().empty()) {
             std::error_code ec;
@@ -4913,18 +5691,6 @@ static inline void DrawHelpText(CMenuManager* _this) {
         }
 #endif
         initialised = true;
-    }
-
-    static inline void SetGInputStuff() {
-        if (!ginput || !gInputPad) return;
-        GINPUT_GENERAL_SETTINGS general = {};
-        general.cbSize = sizeof(general);
-        SkyGInputEvent(gInputPad, GINPUT_EVENT_FETCH_GENERAL_SETTINGS, &general, true);
-        controllerPlayStationButtons = general.PlayStationButtons;
-        // Use the INI's documented one-based layout numbers, not private memory.
-        if (!controllerSettings.path.empty())
-            prefsConfigSetup = controllerSettings.Read(0, 1) - 1;
-        prefsVibration = general.Vibration;
     }
 
     static inline void SetFocus() {
@@ -4947,7 +5713,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
         hudSprites.Clear();
 #endif
 
-        controllerSettings.active = menuSettings.active = false; settingsNavigation.Reset();
+        menuSettings.active = false; settingsNavigation.Reset();
 
         initialised = false;
     }
@@ -4979,7 +5745,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
     }
 
     static inline void Clear(CMenuManager* _this, bool run = false) {
-        controllerSettings.active = menuSettings.active = false; settingsNavigation.Reset();
+        menuSettings.active = false; settingsNavigation.Reset();
         if (saveMenuActive)
             currentInput = INPUT_STANDARD;
         else
@@ -5779,10 +6545,10 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
         // Match the normal SkyUI SA tab renderer exactly.
         CFont::SetEdge(0);
-        CFont::SetDropShadowPosition(2);
+        CFont::SetDropShadowPosition(0);
         CFont::SetFontStyle(FONT_PRICEDOWN);
         CFont::SetScale(
-            ScaleY(0.5f * skyMenuOptions.tabScale),
+            ScaleX(0.57f * skyMenuOptions.tabScale),
             ScaleY(1.0f * skyMenuOptions.tabScale)
         );
 
@@ -5790,9 +6556,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
         auto GetModLoaderTabText =
             [&](int32_t tab) -> const plugin::char_t* {
-                return (tab == TAB_GRA)
-                    ? "GRAPHICS"
-                    : textLoader.Get(tabs.at(tab).str);
+                return textLoader.Get(tabs.at(tab).str);
             };
 
         auto GetModLoaderRowWidth =
@@ -5803,11 +6567,10 @@ static inline void DrawHelpText(CMenuManager* _this) {
                     if (i > 0)
                         width += spacing;
 
-                    width += CFont::GetStringWidth(
+                    width += GetSkyTabTrackedWidth(
                         GetModLoaderTabText(
                             modLoaderTabs[first + i]
-                        ),
-                        false
+                        )
                     );
                 }
 
@@ -5847,7 +6610,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 GetModLoaderTabText(tab);
 
             const float width =
-                CFont::GetStringWidth(str, false);
+                GetSkyTabTrackedWidth(str);
 
             CRGBA colour(
                 HUD_COLOUR_ORANGE,
@@ -5864,7 +6627,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
             modLoaderTabHitboxes[index] = rect;
 
             CFont::SetColor(colour);
-            CFont::PrintString(x, y, str);
+            PrintSkyTabTracked(x, y, str);
 
             x += width + spacing;
         }
@@ -5887,7 +6650,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 const bool promptDrawn =
                     controllerMode
                         ? (
-                            ShouldDrawControllerHelpPrompt(key, false)
+                            ShouldDrawControllerHelpPrompt(key, true)
                                 ? DrawControllerHelpPrompt(
                                     key,
                                     modLoaderHelpX,
@@ -5958,8 +6721,14 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
         deferSaCursor = false;
         SkyRenderStateGuard renderState;
-        // Normal SA SkyUI chrome is drawn by onDrawStandardMenu.after,
-        // matching the original 1.3 draw timing at 0x57BA58.
+
+        // Match the original 1.3 SA frontend ordering:
+        // draw normal SkyUI chrome after the native frontend pass.
+        DrawFront(menu);
+
+        if (menu->m_nCurrentMenuPage == MENUPAGE_GALLERY)
+            DrawGallery(menu);
+
         DrawSaModLoaderChrome(menu);
         CFont::DrawFonts();
         for (const auto& cursor : saCursorDraws) cursor.sprite->Draw(cursor.rect, cursor.color);
@@ -6018,6 +6787,45 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
         static int32_t previousOrientation = -1;
         auto drawLeftString = [](float, float y, wchar_t* str) {
+#ifdef GTASA
+            // STAGE3H_CONTROLLER_LABEL_DIAGNOSTIC
+            if (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PC) {
+                FILE* f = fopen(
+                    "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_ControllerLabelDebug.txt",
+                    "a"
+                );
+
+                if (f) {
+                    fprintf(
+                        f,
+                        "page=%d selected=%d loop=%u y=%.3f text=",
+                        FrontEndMenuManager.m_nCurrentMenuPage,
+                        FrontEndMenuManager.m_nCurrentMenuEntry,
+                        currentEntryOnLoopHackyHacky,
+                        y
+                    );
+
+                    if (str) {
+                        for (const wchar_t* p = str; *p; ++p) {
+                            const wchar_t c = *p;
+
+                            if (c >= 32 && c <= 126)
+                                fputc((char)c, f);
+                            else
+                                fputc('?', f);
+                        }
+                    }
+                    else {
+                        fprintf(f, "<null>");
+                    }
+
+                    fprintf(f, "\n");
+                    fclose(f);
+                }
+            }
+#endif
+
+
             CFont::Details.m_Color.a = std::min(CFont::Details.m_Color.a, (uint8_t)GetAlpha());
             CFont::Details.m_DropColor.a = std::min(CFont::Details.m_DropColor.a, (uint8_t)GetAlpha());
 
@@ -6405,7 +7213,8 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 return;
 
             const int32_t i = *reinterpret_cast<int32_t*>(regs.esp + 0x130 - 0x10C);
-            regs.esi = reinterpret_cast<uintptr_t>(ProcessMenuOptionsStrings(menu, i));
+            if (const auto* str = ProcessMenuOptionsStrings(menu, i))
+                regs.esi = reinterpret_cast<uintptr_t>(str);
         });
         InstallPreservingHook(0x57A202, {0x85, 0xF6}, [](plugin::patch::RegPack& regs) {
             auto* menu = reinterpret_cast<CMenuManager*>(regs.ebp);
@@ -6505,6 +7314,38 @@ static inline void DrawHelpText(CMenuManager* _this) {
         static bool skyMapViewportActive = false;
 
         onDrawStandardMenu.before += [](CMenuManager* _this) {
+            // STAGE3H_SA_CONTROLLER_DRAW_DIAGNOSTIC
+            if (_this->m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PC) {
+                FILE* f = fopen(
+                    "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_ControllerDrawDebug.txt",
+                    "w"
+                );
+
+                if (f) {
+                    fprintf(f, "page=%d selected=%d\n",
+                        _this->m_nCurrentMenuPage,
+                        _this->m_nCurrentMenuEntry);
+
+                    for (int i = 0; i < 4; ++i) {
+                        const auto& e =
+                            aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[i];
+
+                        fprintf(f,
+                            "entry=%d key=%s action=%u save=%u target=%d pad=%u x=%u y=%u align=%u\n",
+                            i,
+                            e.m_EntryName,
+                            static_cast<unsigned>(e.m_nAction),
+                            static_cast<unsigned>(e.m_nSaveSlot),
+                            static_cast<int>(e.m_nTargetMenu),
+                            static_cast<unsigned>(e.pad),
+                            static_cast<unsigned>(e.m_nX),
+                            static_cast<unsigned>(e.m_nY),
+                            static_cast<unsigned>(e.m_nAlign));
+                    }
+
+                    fclose(f);
+                }
+            }
             skyMapViewportActive = false;
 
             if (_this->m_nCurrentMenuPage != MENUPAGE_MAP)
@@ -6578,12 +7419,9 @@ static inline void DrawHelpText(CMenuManager* _this) {
             }
 #endif
 
+#ifndef GTASA
             SkyRenderStateGuard renderState;
             DrawFront(_this);
-
-#ifdef GTASA
-            if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY)
-                DrawGallery(_this);
 #endif
         };
 
@@ -6682,7 +7520,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
                         return;
                 }
 
-                controllerSettings.active = false;
+                menuSettings.active = false;
                 menuSettings.active = false;
                 settingsNavigation.Reset();
 
@@ -6722,7 +7560,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 _this->SwitchToNewScreen(MENUPAGE_NEW_GAME);
                 _this->m_nCurrentMenuEntry = 0;
 
-                controllerSettings.active = menuSettings.active = false;
+                menuSettings.active = false;
                 settingsNavigation.Reset();
                 ClearInput();
                 return;
@@ -7146,3 +7984,22 @@ extern "C" void sky_AddEntryToMenuScreen(uint32_t s, uint32_t e, uint32_t a, con
 extern "C" void sky_SaveOrLoadSettingsCB(void (*cb)(bool)) { return SkyUI::SaveOrLoadSettingsCB(cb); }
 extern "C" void sky_SaveSettings() { return SkyUI::SaveSettings(); }
 #endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

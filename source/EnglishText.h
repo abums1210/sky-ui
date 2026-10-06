@@ -1,4 +1,4 @@
-// Built-in fallback. Keep synchronized with resources/*/scripts/SkyUI/text/american.txt.
+﻿// Built-in fallback. Keep synchronized with resources/*/scripts/SkyUI/text/american.txt.
 #pragma once
 inline constexpr char SkyEnglishText[] = R"SKYTEXT(# SkyUI private frontend strings; stock GXT is never replaced.
 [FEC_ACC]
@@ -413,9 +413,6 @@ Wheel
 GInput unavailable
 
 # Private tab and header labels; never depend on a modified American.GXT.
-[FEH_LOA]
-Game
-
 [FEH_BRI]
 Brief
 
@@ -425,16 +422,13 @@ Map
 [FEH_STA]
 Stats
 
-[FEH_CON]
-Controls
-
-[FEH_AUD]
-Audio
-
-[FEH_DIS]
-Display
-
 [SK_ASPR]
 ASPECT RATIO
 
+[SKCTRL]
+Controller
+[SK_GRA]
+Graphics
 )SKYTEXT";
+
+
