@@ -10,6 +10,7 @@
 #endif
 
 #include "plugin.h"
+#include "CKeyGen.h"
 #include "CMenuManager.h"
 #include "CPad.h"
 #include "CFont.h"
@@ -389,20 +390,20 @@ public:
                 .m_aEntries[entryIndex]
                 .m_EntryName;
 
-        if (!strcmp(name, "ML_F0EL"))
+        if (!strcmp(name, "ML_F0EL") || !strcmp(name, "SK_MLEL"))
             return modLoaderConfigFallback.enableLog
                 ? textLoader.Get("FEM_ON")
                 : textLoader.Get("FEM_OFF");
 
-        if (!strcmp(name, "ML_F0LF"))
+        if (!strcmp(name, "ML_F0LF") || !strcmp(name, "SK_MLLF"))
             return modLoaderConfigFallback.immediateFlush
                 ? textLoader.Get("FEM_ON")
                 : textLoader.Get("FEM_OFF");
 
-        if (!strcmp(name, "ML_F0LS"))
+        if (!strcmp(name, "ML_F0LS") || !strcmp(name, "SK_MLLS"))
             return modLoaderConfigFallback.maxLogSizeText;
 
-        if (!strcmp(name, "ML_F0RA"))
+        if (!strcmp(name, "ML_F0RA") || !strcmp(name, "SK_MLRA"))
             return modLoaderConfigFallback.autoRefresh
                 ? textLoader.Get("FEM_ON")
                 : textLoader.Get("FEM_OFF");
@@ -431,8 +432,7 @@ static inline bool modLoaderTabHitboxesValid = false;
         case 2:
             return true;
         case 0:
-        default:
-            return HasPadInHands();
+           return HasPadInHands();
         }
     }
 
@@ -447,33 +447,32 @@ static inline bool modLoaderTabHitboxesValid = false;
 
         // Standalone SkyUI controller detection.
         // GTA SA already exposes controller input through CPad.
-        return
-            state.ButtonCross ||
-            state.ButtonCircle ||
-            state.ButtonSquare ||
-            state.ButtonTriangle ||
-
-            state.LeftShoulder1 ||
-            state.LeftShoulder2 ||
-            state.RightShoulder1 ||
-            state.RightShoulder2 ||
-
-            state.DPadUp ||
-            state.DPadDown ||
-            state.DPadLeft ||
-            state.DPadRight ||
-
-            state.LeftStickX ||
-            state.LeftStickY ||
-            state.RightStickX ||
-            state.RightStickY;
-#else
         return false;
+            
+#else
+        
 #endif
     }
     // GInput is optional, but controller mode is available only when
     // the external GInput plugin exposes its runtime interface.
     // SkyUI does not own GInput settings or INI state.
+        // SKYUI_INPUT_DEBUG_V1
+#ifdef GTASA
+    static inline void SkyInputDebug(const char* category, const char* message) {
+        FILE* f = nullptr;
+        if (fopen_s(&f, "SkyUI_InputDebug.log", "a") != 0 || !f)
+            return;
+
+        SYSTEMTIME now;
+        GetLocalTime(&now);
+
+        fprintf(f, "[%02u:%02u:%02u] [%s] %s\n",
+            now.wHour, now.wMinute, now.wSecond,
+            category, message);
+
+        fclose(f);
+    }
+#endif
     static inline IGInputPad* skyGInputPad = nullptr;
     static inline bool skyGInputChecked = false;
 
@@ -482,14 +481,22 @@ static inline bool modLoaderTabHitboxesValid = false;
             skyGInputChecked = true;
 
             IGInputPad* pad = nullptr;
-            if (GInput_Load(&pad) && pad) {
+            const bool loaded = GInput_Load(&pad);
+
+#ifdef GTASA
+            SkyInputDebug("GINPUT",
+                loaded && pad ? "GInput_Load SUCCESS; interface valid"
+                              : "GInput_Load FAILED or interface null");
+#endif
+
+            if (loaded && pad) {
                 skyGInputPad = pad;
 
 #ifdef GTASA
                 // DIAGNOSTIC ONLY:
                 // Restore vanilla GTA call at 0x71A2C4 after GInput has loaded.
                 // Vanilla: CALL 0x718F00
-                plugin::patch::RedirectCall(0x71A2C4, 0x718F00);
+                // DIAGNOSTIC: GInput call restoration disabled
 #endif
             }
         }
@@ -498,11 +505,46 @@ static inline bool modLoaderTabHitboxesValid = false;
     }
 
     static inline bool HasPadInHands() {
-        if (!SkyControllerSystemAvailable())
-            return false;
+        const bool apiReady = SkyControllerSystemAvailable();
 
-        return SkyGInputHasPad(skyGInputPad) &&
-               HasNativePadActivity();
+        const bool connected =
+            apiReady && SkyGInputIsConnected(skyGInputPad);
+
+        const bool lastInputWasPad =
+            connected && SkyGInputHasPad(skyGInputPad);
+
+        const bool result =
+            connected && lastInputWasPad;
+
+#ifdef GTASA
+        static int lastConnected = -1;
+        static int lastInput = -1;
+        static int lastResult = -1;
+
+        if (lastConnected != int(connected) ||
+            lastInput != int(lastInputWasPad) ||
+            lastResult != int(result)) {
+
+            char message[256];
+
+            sprintf_s(
+                message,
+                "api=%d connected=%d lastInputPad=%d hasPad=%d",
+                apiReady ? 1 : 0,
+                connected ? 1 : 0,
+                lastInputWasPad ? 1 : 0,
+                result ? 1 : 0
+            );
+
+            SkyInputDebug("PAD", message);
+
+            lastConnected = int(connected);
+            lastInput = int(lastInputWasPad);
+            lastResult = int(result);
+        }
+#endif
+
+        return result;
     }
 
 #ifdef GTASA
@@ -557,6 +599,11 @@ static inline bool modLoaderTabHitboxesValid = false;
         "down"
     };
 
+    // SkyUI frontend helper texture from models\fronten_SkyUI.txd.
+    static inline bool skyFrontendTxdAvailable = false;
+    static inline int32_t skyFrontendTxdSlot = -1;
+    static inline CSprite2d skyPs3SelectSprite = {};
+
     static inline bool pcbtnsAvailable = false;
     static inline int32_t pcbtnsTxdSlot = -1;
     enum eControllerButtonSprite {
@@ -572,6 +619,9 @@ static inline bool modLoaderTabHitboxesValid = false;
         CTRBTN_R1,
         CTRBTN_R2,
         CTRBTN_R3,
+
+        CTRBTN_DLR,
+        CTRBTN_DUD,
 
         CTRBTN_UP,
         CTRBTN_DOWN,
@@ -594,6 +644,9 @@ static inline bool modLoaderTabHitboxesValid = false;
         "r1",
         "r2",
         "r3",
+
+        "dlr",
+        "dud",
 
         "up",
         "down",
@@ -1451,6 +1504,7 @@ static inline bool modLoaderTabHitboxesValid = false;
         CFont::SetScale(ScaleX(0.43f), ScaleY(0.85f));
     }
 
+
     static inline bool ProcessControllerSettings(CMenuManager* menu) {
         auto* pad = CPad::GetPad(0);
         const int page = menu->m_nCurrentMenuPage;
@@ -1685,7 +1739,7 @@ const int count = static_cast<int>(settings.options.size());
             CFont::SetOrientation(ALIGN_LEFT);
             CFont::SetScale(ScaleX(0.5f * skyMenuOptions.tabScale), ScaleY(skyMenuOptions.tabScale));
             PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(407.0f), "Menu text preview");
-            CFont::SetScale(ScaleX(0.32f * skyMenuOptions.helpScale), ScaleY(0.7f * skyMenuOptions.helpScale));
+            CFont::SetScale(ScaleX(0.35f * skyMenuOptions.helpScale), ScaleY(0.7f * skyMenuOptions.helpScale));
             PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(437.0f), "Help text preview - changes apply immediately");
         }
     }
@@ -1852,7 +1906,10 @@ static inline const plugin::char_t* GetGtaHelperText(
                 key == "FEDS_BA" ||
                 key == "FEDSBAC";
 
-            if (!skyUiBack) {
+            // SkyUI draws its own glyph for SELECT and BACK.
+            // Keep the localized GXT caption, but strip GTA/GInput's
+            // embedded control glyph so we do not draw it twice.
+            if (!customControllerHelper) {
                 LogMeasuredHelperState(
                     key,
                     "NATIVE",
@@ -1877,10 +1934,17 @@ static inline const plugin::char_t* GetGtaHelperText(
                     cleanText.find('~', pos + 1);
 
                 if (close != std::string::npos) {
-                    cleanText.erase(
-                        pos,
-                        close - pos + 1
-                    );
+                    const std::string token = cleanText.substr(pos, close - pos + 1);
+
+                    // Only strip known button glyph markers.
+                    if (token == "~x~" || token == "~o~" || token == "~t~" ||
+                        token == "~u~" || token == "~d~" ||
+                        token == "~<~" || token == "~>~") {
+                        cleanText.erase(pos, close - pos + 1);
+                        continue;
+                    }
+
+                    pos = close + 1;
                     continue;
                 }
             }
@@ -2333,6 +2397,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 
         currentEntryOnLoopHackyHacky = i;
 
+
         switch (action) {
             case MENUACTION_CONTROLLER_CONFIG:
                 if (!SkyControllerSystemAvailable()) { str = textLoader.Get("SK_NOGI"); break; }
@@ -2450,11 +2515,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 
 #endif
 
-#ifdef GTASA
-    // Language resource rebuild requested by MENUACTION_CHANGELANG.
-    // Consumed once from onProcess.after.
-    static inline bool pendingLanguageReinit = false;
-#endif
+
 
     static inline uint8_t ProcessMenuOptions(CMenuManager* _this, int8_t arrows, bool* back, bool enter) {
         int32_t action = aScreens[_this->m_nCurrentMenuPage].m_aEntries[_this->m_nCurrentMenuEntry].m_nAction;
@@ -2489,9 +2550,11 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                     {
                         prefsConfigSetup = next - 1;
 
-
                         configLayout = 0;
                         SetFocus();
+
+                        // Persist the selected controller layout.
+                        SaveSettings();
                     }
                 }
                 return 1;
@@ -2530,15 +2593,13 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 _this->m_bFrontEnd_ReloadObrTxtGxt = true;
                 _this->InitialiseChangedLanguageSettings();
 #elif GTASA
-                // Match GTA SA's native language-change state transition.
+                // Apply the selected GTA SA language immediately.
                 _this->m_nPrefsPrevLanguage = 0x9D;
                 _this->m_bReinitLanguageSettings = true;
 
-                // Defer GTA's native language/font rebuild until
-                // the current menu processing cycle has completed.
-                pendingLanguageReinit = true;
+                _this->InitialiseChangedLanguageSettings(false);
 
-                // Keep SkyUI's private strings synchronized with GTA.
+                // Keep SkyUI's private strings synchronized.
                 UpdateText(_this);
                 previousLanguage = _this->m_nPrefsLanguage;
 #else
@@ -2793,7 +2854,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 
 #ifdef GTASA
         // Global size for every custom SkyUI helper-button sprite.
-    static constexpr float SKY_HELPER_SPRITE_SIZE = 13.65f;
+    static constexpr float SKY_HELPER_SPRITE_SIZE = 16.4f;
 static constexpr float SKY_HELPER_SPRITE_GAP = 2.0f;
 static constexpr float SKY_HELPER_TEXT_GAP = 4.0f;
     static inline void LogSkyControllerHelper(
@@ -2975,11 +3036,13 @@ static inline bool DrawPcHelpPrompt(
 
         const float iconSize = ScaleY(SKY_HELPER_SPRITE_SIZE);
         const float iconGap  = ScaleX(SKY_HELPER_SPRITE_GAP);
-        const float textGap  = ScaleX(SKY_HELPER_TEXT_GAP);
+        const float textGap =
+            ScaleX(SKY_HELPER_TEXT_GAP) +
+            (key == "SK_MODL" ? ScaleX(5.0f) : 0.0f);
 
         CFont::SetScaleForCurrentlanguage(
-            ScaleX(0.32f * skyMenuOptions.helpScale),
-            ScaleY(0.65f * skyMenuOptions.helpScale));
+            ScaleX(0.35f * skyMenuOptions.helpScale),
+            ScaleY(0.95f * skyMenuOptions.helpScale));
 
 
         CFont::SetColor(CRGBA(150, 150, 150, GetAlpha(255)));
@@ -2996,7 +3059,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             ? anchorX - totalWidth
             : anchorX;
 
-        const float iconY = y - ScaleY(1.0f);
+        const float iconY = y + ScaleY(1.0f);
 
         for (int32_t n = 0; n < spriteCount; ++n) {
             DrawSkyHelperSprite(pcbtnsSprites[sprites[n]], drawX, iconY, iconSize);
@@ -3121,6 +3184,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         const int32_t* helperSprites = nullptr;
         int32_t spriteCount = 0;
         const char* label = nullptr;
+        CSprite2d* standaloneHelperSprite = nullptr;
 
         static const int32_t moveSprites[] = {
             CTRBTN_UP,
@@ -3134,13 +3198,18 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             CTRBTN_RIGHT
         };
 
+        static const int32_t scrollSprites[] = {
+            CTRBTN_DLR,
+            CTRBTN_DUD
+        };
+
         static const int32_t zoomSprites[] = {
             CTRBTN_L2,
             CTRBTN_R2
         };
 
         static const int32_t legendSprites[] = {
-            CTRBTN_L1
+            CTRBTN_A
         };
 
         static const int32_t modConfigSprites[] = {
@@ -3154,21 +3223,24 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         /*
          * MAP TARGET ON/OFF
          *
-         * Xbox        -> A
-         * PlayStation -> Cross
+         * Controls Set 1 -> X / Square
+         * Controls Set 2 -> B / Circle
          */
-        static const int32_t mapTargetSprites[] = {
-            CTRBTN_A
+        static const int32_t mapTargetLayout1Sprites[] = {
+            CTRBTN_X
+        };
+
+        static const int32_t mapTargetLayout2Sprites[] = {
+            CTRBTN_B
         };
 
         /*
          * MAP BLIP MENU
          *
-         * Xbox        -> X
-         * PlayStation -> Square
+         * Both control sets -> RB / R1
          */
         static const int32_t mapBlipMenuSprites[] = {
-            CTRBTN_X
+            CTRBTN_R1
         };
 
         static const int32_t backLayout1Sprites[] = {
@@ -3202,11 +3274,13 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         /*
          * SCROLL
          */
-        else if (
-            key == "FE_HLPO" ||
-            key == "FE_HLPF"
-        ) {
-            helperSprites = horizontalSprites;
+        else if (key == "FE_HLPO") {
+            helperSprites = scrollSprites;
+            spriteCount = 2;
+            label = GetGtaHelperText(key);
+        }
+        else if (key == "FE_HLPF") {
+            helperSprites = scrollSprites;
             spriteCount = 2;
             label = GetGtaHelperText(key);
         }
@@ -3277,7 +3351,10 @@ const float labelWidth = CFont::GetStringWidth(label, true);
          * LEGEND ON/OFF
          */
         else if (key == "FE_HLPA") {
-            helperSprites = legendSprites;
+            if (!skyFrontendTxdAvailable)
+                return false;
+
+            standaloneHelperSprite = &skyPs3SelectSprite;
             spriteCount = 1;
             label = GetGtaHelperText(key);
         }
@@ -3295,7 +3372,10 @@ const float labelWidth = CFont::GetStringWidth(label, true);
          * MAP TARGET ON/OFF
          */
         else if (key == "FE_HLPC") {
-            helperSprites = mapTargetSprites;
+            helperSprites =
+                (layout == 2)
+                    ? mapTargetLayout1Sprites
+                    : mapTargetLayout2Sprites;
             spriteCount = 1;
             label = GetGtaHelperText(key);
         }
@@ -3328,7 +3408,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             return false;
         }
 
-        if (!helperSprites || spriteCount <= 0 || !label)
+        if ((!helperSprites && !standaloneHelperSprite) || spriteCount <= 0 || !label)
             return false;
 
         // SkyUI owns the controller sprite; remove native glyph tokens.
@@ -3354,11 +3434,12 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             ScaleX(SKY_HELPER_SPRITE_GAP);
 
         const float textGap =
-            ScaleX(SKY_HELPER_TEXT_GAP);
+            ScaleX(SKY_HELPER_TEXT_GAP) +
+            (key == "SK_MODL" ? ScaleX(5.0f) : 0.0f);
 
         CFont::SetScaleForCurrentlanguage(
-            ScaleX(0.32f * skyMenuOptions.helpScale),
-            ScaleY(0.65f * skyMenuOptions.helpScale));
+            ScaleX(0.35f * skyMenuOptions.helpScale),
+            ScaleY(0.95f * skyMenuOptions.helpScale));
 
         const float labelWidth =
             CFont::GetStringWidth(label, true);
@@ -3378,31 +3459,40 @@ const float labelWidth = CFont::GetStringWidth(label, true);
                 : anchorX;
 
         const float iconY =
-            y - ScaleY(1.0f);
+            y + ScaleY(1.0f);
 
         for (int32_t i = 0; i < spriteCount; ++i) {
-            const int32_t sprite = helperSprites[i];
-
-            if (
-                sprite < 0 ||
-                sprite >= NUM_CONTROLLER_BTNS
-            ) {
-                return false;
+            if (standaloneHelperSprite) {
+                DrawSkyHelperSprite(
+                    *standaloneHelperSprite,
+                    drawX,
+                    iconY,
+                    iconSize);
             }
+            else {
+                const int32_t sprite = helperSprites[i];
 
-            LogSkyControllerHelper(
-                "ACTION",
-                key,
-                sprite,
-                drawX,
-                iconY,
-                iconSize);
+                if (
+                    sprite < 0 ||
+                    sprite >= NUM_CONTROLLER_BTNS
+                ) {
+                    return false;
+                }
 
-            DrawSkyHelperSprite(
-                sprites[sprite],
-                drawX,
-                iconY,
-                iconSize);
+                LogSkyControllerHelper(
+                    "ACTION",
+                    key,
+                    sprite,
+                    drawX,
+                    iconY,
+                    iconSize);
+
+                DrawSkyHelperSprite(
+                    sprites[sprite],
+                    drawX,
+                    iconY,
+                    iconSize);
+            }
 
             drawX += iconSize;
 
@@ -3568,11 +3658,11 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 if (naturalWidth > columnWidth)
                     CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.78f * skyMenuOptions.helpScale));
 #elif defined(GTASA)
-                CFont::SetScaleForCurrentlanguage(ScaleX(0.32f * skyMenuOptions.helpScale), ScaleY(0.65f * skyMenuOptions.helpScale));
+                CFont::SetScaleForCurrentlanguage(ScaleX(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
                 const float columnWidth = ScaleX(110.0f);
                 const float naturalWidth = CFont::GetStringWidth(str, true);
                 if (naturalWidth > columnWidth)
-                    CFont::SetScaleForCurrentlanguage(ScaleX(0.32f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.65f * skyMenuOptions.helpScale));
+                    CFont::SetScaleForCurrentlanguage(ScaleX(0.35f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.95f * skyMenuOptions.helpScale));
 #endif
                 float offset = 0.0f;
                 if (orientRight) {
@@ -3597,16 +3687,16 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 // Inherit FONT_MENU, grey colour, shadow and other state from
                 // the GTA SA help renderer above.
                 CFont::SetScaleForCurrentlanguage(
-                    ScaleX(0.32f * skyMenuOptions.helpScale),
-                    ScaleY(0.65f * skyMenuOptions.helpScale));
+                    ScaleX(0.35f * skyMenuOptions.helpScale),
+                    ScaleY(0.95f * skyMenuOptions.helpScale));
 
                 const float columnWidth = ScaleX(110.0f);
                 const float naturalWidth = CFont::GetStringWidth(skyUiHelp, true);
 
                 if (naturalWidth > columnWidth) {
                     CFont::SetScaleForCurrentlanguage(
-                        ScaleX(0.32f * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
-                        ScaleY(0.65f * skyMenuOptions.helpScale));
+                        ScaleX(0.35f * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
+                        ScaleY(0.95f * skyMenuOptions.helpScale));
                 }
 
                 const float helpX = SCREEN_WIDTH - ScaleX(32.0f);
@@ -5049,7 +5139,29 @@ CFont::SetScaleForCurrentlanguage(
 
     static inline void InstallPrivateText() {
         auto getText = [](CText*, uint32_t, const char* key) SKY_FASTCALL_LAMBDA -> const plugin::char_t* {
-return textLoader.Get(key);
+            if (modLoader &&
+                FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MODLOADER &&
+                key) {
+
+                static const struct {
+                    const char* nativeKey;
+                    const char* translatedKey;
+                } translations[] = {
+                    {"ML_F0EL", "SK_MLEL"},
+                    {"ML_F0LF", "SK_MLLF"},
+                    {"ML_F0LS", "SK_MLLS"},
+                    {"ML_F0RR", "SK_MLRR"},
+                    {"ML_F0RA", "SK_MLRA"},
+                    {"ML_F0MM", "SK_MLMM"}
+                };
+
+                for (const auto& entry : translations) {
+                    if (strcmp(key, entry.nativeKey) == 0)
+                        return textLoader.Get(entry.translatedKey);
+                }
+            }
+
+            return textLoader.Get(key);
         };
 
 #ifdef GTASA
@@ -5337,6 +5449,7 @@ return textLoader.Get(key);
         aScreens[MENUPAGE_LANGUAGE_SETTINGS].m_aEntries[4].m_nY = 0;
         aScreens[MENUPAGE_LANGUAGE_SETTINGS].m_aEntries[4].m_nAlign = 0;
 
+
         // Graphics is exposed as its own SkyUI tab rather than through
         // the old ADVANCED row on Display.
         strcpy(aScreens[MENUPAGE_DISPLAY_ADVANCED].m_ScreenName, "SK_GRA");
@@ -5364,7 +5477,7 @@ return textLoader.Get(key);
         aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_nY = 0;
         aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_nAlign = 1;
 
-        strcpy(aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_EntryName, "FEO_LAN");
+        strcpy(aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_EntryName, "SKLANG");
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_nAction = MENUACTION_CHANGELANG;
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_nTargetMenu = MENUPAGE_NONE;
         // Language: normal left-hand Display list.
@@ -5585,6 +5698,34 @@ return textLoader.Get(key);
         const std::string hudDirectory = PLUGIN_PATH("SkyUI\\hud");
         SKY_LOAD(hudSprites, hudDirectory, SkipHigh);
         SKY_LOAD(hudSprites, hudDirectory, SkipIcon);
+
+        // SkyUI frontend helper textures from models\fronten_SkyUI.txd.
+        skyFrontendTxdAvailable = false;
+        skyFrontendTxdSlot = -1;
+
+        const char* skyFrontendTxdPath =
+            GAME_PATH((char*)"models\\fronten_SkyUI.txd");
+
+        {
+            skyFrontendTxdSlot =
+                CTxdStore::AddTxdSlot("skyui_fronten_helpers");
+
+            if (
+                skyFrontendTxdSlot != -1 &&
+                CTxdStore::LoadTxd(
+                    skyFrontendTxdSlot,
+                    skyFrontendTxdPath)
+            ) {
+                CTxdStore::AddRef(skyFrontendTxdSlot);
+                CTxdStore::PushCurrentTxd();
+                CTxdStore::SetCurrentTxd(skyFrontendTxdSlot);
+
+                skyPs3SelectSprite.SetTexture("ps3_select");
+
+                CTxdStore::PopCurrentTxd();
+                skyFrontendTxdAvailable = true;
+            }
+        }
 
         // Optional keyboard/mouse button textures from models\pcbtns.txd.
         // Keep the existing text helpers when the TXD cannot be loaded.
@@ -6523,7 +6664,7 @@ return textLoader.Get(key);
         CFont::PrintString(
             ScaleX(40.0f),
             ScaleY(30.0f),
-            "Mod Configuration"
+            textLoader.Get("SK_MODC")
         );
 
         // ModLoader root mirrors the five initial frontend tabs.
@@ -6717,8 +6858,8 @@ return textLoader.Get(key);
             }
         }
 
+        // Preserve ModLoader's native GXT keys and runtime text.
         plugin::CallMethod<0x57B750, CMenuManager*>(menu);
-
         deferSaCursor = false;
         SkyRenderStateGuard renderState;
 
@@ -7170,15 +7311,6 @@ return textLoader.Get(key);
 
         onProcess.after += [](CMenuManager* _this) {
 
-#ifdef GTASA
-            if (pendingLanguageReinit) {
-                pendingLanguageReinit = false;
-
-                // Run GTA's native language rebuild only after the
-                // custom menu action and normal menu processing finish.
-                _this->InitialiseChangedLanguageSettings(false);
-            }
-#endif
 
             if (_this->m_bMenuActive || _this->m_bSaveMenuActive) {
                 if (!menuActive) {
@@ -7204,15 +7336,159 @@ return textLoader.Get(key);
             (*(const plugin::char_t**)(&regs.ebx)) = ProcessMenuOptionsStrings((CMenuManager*)regs.ebp, i);
         });
 #elif GTASA
+
+        // Resolve native SA menu-entry keys through the active GXT.
+        // Native call at 0x579824 is CText::Get.
+        static const plugin::char_t* (__fastcall *saMenuEntryTextGetPtr)(
+            CText*,
+            void*,
+            const char*
+        ) = [](CText* text, void*, const char* key) -> const plugin::char_t* {
+            if (key && strncmp(key, "ML_", 3) == 0) {
+                FILE* log = fopen("SkyUI_ModLoaderTextHook.log", "a");
+                if (log) {
+                    fprintf(log, "key=%s page=%d\n",
+                        key,
+                        (int)FrontEndMenuManager.m_nCurrentMenuPage);
+                    fclose(log);
+                }
+            }
+
+            if (modLoader &&
+                FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MODLOADER &&
+                key) {
+                static const struct {
+                    const char* nativeKey;
+                    const char* localizedKey;
+                } translations[] = {
+                    {"ML_F0EL", "SK_MLEL"},
+                    {"ML_F0LF", "SK_MLLF"},
+                    {"ML_F0LS", "SK_MLLS"},
+                    {"ML_F0RR", "SK_MLRR"},
+                    {"ML_F0RA", "SK_MLRA"},
+                    {"ML_F0MM", "SK_MLMM"}
+                };
+
+                for (const auto& entry : translations) {
+                    if (!strcmp(key, entry.nativeKey))
+                        return textLoader.Get(entry.localizedKey);
+                }
+            }
+
+            return text->Get(key);
+        };
+
+        injector::MakeCALL(0x579824, saMenuEntryTextGetPtr);
+
         InstallPreservingHook(0x57990D, {0x49, 0x83, 0xE1, 0x0A, 0x83, 0xC1, 0x14}, [](plugin::patch::RegPack& regs) {
             auto* menu = reinterpret_cast<CMenuManager*>(regs.ebp);
 
-            // External menu pages such as ModLoader page 44 own their
-            // native/plugin-provided option strings. Do not replace ESI.
+            if (menu &&
+                menu->m_nCurrentMenuPage == MENUPAGE_MODLOADER) {
+                static int diagnosticCount = 0;
+
+                if (diagnosticCount++ < 100) {
+                    FILE* log = nullptr;
+
+                    if (fopen_s(
+                            &log,
+                            "SkyUI_ML57990D.log",
+                            "a") == 0 && log) {
+
+                        const int32_t index =
+                            *reinterpret_cast<int32_t*>(
+                                regs.esp + 0x24
+                            );
+
+                        fprintf(
+                            log,
+                            "page=%d index=%d esi=%08X\n",
+                            (int)menu->m_nCurrentMenuPage,
+                            (int)index,
+                            (unsigned int)regs.esi
+                        );
+
+                        fclose(log);
+                    }
+                }
+            }
+
+            const int32_t i =
+                *reinterpret_cast<int32_t*>(regs.esp + 0x130 - 0x10C);
+
+            if (modLoader &&
+                menu->m_nCurrentMenuPage == MENUPAGE_MODLOADER) {
+
+                if (i < 0 || i >= NUM_ENTRIES)
+                    return;
+
+                auto* screens =
+                    *reinterpret_cast<CMenuScreen**>(0x576B38);
+
+                if (!screens)
+                    return;
+
+                const char* key =
+                    screens[MENUPAGE_MODLOADER].m_aEntries[i].m_EntryName;
+
+                static const struct {
+                    const char* nativeKey;
+                    const char* translatedKey;
+                } translations[] = {
+                    {"ML_F0EL", "SK_MLEL"},
+                    {"ML_F0LF", "SK_MLLF"},
+                    {"ML_F0LS", "SK_MLLS"},
+                    {"ML_F0RR", "SK_MLRR"},
+                    {"ML_F0RA", "SK_MLRA"},
+                    {"ML_F0MM", "SK_MLMM"}
+                };
+
+                for (const auto& entry : translations) {
+                    if (!strcmp(key, entry.nativeKey)) {
+                        FILE* matchLog = nullptr;
+                        if (fopen_s(&matchLog, "SkyUI_ML_MATCH.log", "a") == 0 && matchLog) {
+                            fprintf(matchLog, "MATCH: index=%d key=%s translated=%s\n",
+                                i, key, entry.translatedKey);
+                            fclose(matchLog);
+                        }
+                        const auto* translated = textLoader.Get(entry.translatedKey);
+
+                        static int translationLogCount = 0;
+                        if (translationLogCount++ < 30) {
+                            FILE* translationLog = nullptr;
+                            if (fopen_s(&translationLog, "SkyUI_ML_TRANSLATION.log", "a") == 0 && translationLog) {
+                                fprintf(translationLog,
+                                    "key=%s translation=%s pointer=%p\n",
+                                    entry.nativeKey,
+                                    entry.translatedKey,
+                                    static_cast<const void*>(translated));
+                                fclose(translationLog);
+                            }
+                        }
+
+                        static int textDumpCount = 0;
+                        if (translated && textDumpCount++ < 6) {
+                            FILE* dump = nullptr;
+                            if (fopen_s(&dump, "SkyUI_ML_TEXT_CODES.log", "a") == 0 && dump) {
+                                fprintf(dump, "%s -> %s :", entry.nativeKey, entry.translatedKey);
+                                for (int n = 0; n < 64 && translated[n] != 0; ++n)
+                                    fprintf(dump, " %02X", static_cast<unsigned char>(translated[n]));
+                                fprintf(dump, "\n");
+                                fclose(dump);
+                            }
+                        }
+
+                        regs.esi = reinterpret_cast<uintptr_t>(translated);
+                        return;
+                    }
+                }
+
+                return;
+            }
+
+            // Preserve existing behavior for other external pages.
             if (!KnownMenu(menu))
                 return;
-
-            const int32_t i = *reinterpret_cast<int32_t*>(regs.esp + 0x130 - 0x10C);
             if (const auto* str = ProcessMenuOptionsStrings(menu, i))
                 regs.esi = reinterpret_cast<uintptr_t>(str);
         });
@@ -7314,6 +7590,34 @@ return textLoader.Get(key);
         static bool skyMapViewportActive = false;
 
         onDrawStandardMenu.before += [](CMenuManager* _this) {
+                    // SKYUI_SKCTRL_RUNTIME_LOOKUP
+        if (_this->m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PC) {
+            FILE* f = fopen(
+                "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_SKCTRL_Runtime.txt",
+                "w"
+            );
+
+            if (f) {
+                fprintf(f, "Language ID: %d\n",
+                    static_cast<int>(_this->m_nPrefsLanguage));
+
+                fprintf(f, "SKCTRL: %s\n", TheText.Get("SKCTRL"));
+                fprintf(f, "SKLANG: %s\n", TheText.Get("SKLANG"));
+fprintf(f, "FEH_LAN: %s\n", TheText.Get("FEH_LAN"));
+fprintf(f, "FEO_LAN: %s\n", TheText.Get("FEO_LAN"));
+
+            fprintf(f, "HASH SKCTRL: %08X\n",
+                CKeyGen::GetUppercaseKey("SKCTRL"));
+            fprintf(f, "HASH SKLANG: %08X\n",
+                CKeyGen::GetUppercaseKey("SKLANG"));
+            fprintf(f, "HASH SK_GRA: %08X\n",
+                CKeyGen::GetUppercaseKey("SK_GRA"));
+                fprintf(f, "SK_GRA: %s\n", TheText.Get("SK_GRA"));
+                fprintf(f, "FEH_DIS: %s\n", TheText.Get("FEH_DIS"));
+
+                fclose(f);
+            }
+        }
             // STAGE3H_SA_CONTROLLER_DRAW_DIAGNOSTIC
             if (_this->m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PC) {
                 FILE* f = fopen(
@@ -7984,6 +8288,18 @@ extern "C" void sky_AddEntryToMenuScreen(uint32_t s, uint32_t e, uint32_t a, con
 extern "C" void sky_SaveOrLoadSettingsCB(void (*cb)(bool)) { return SkyUI::SaveOrLoadSettingsCB(cb); }
 extern "C" void sky_SaveSettings() { return SkyUI::SaveSettings(); }
 #endif
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

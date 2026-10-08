@@ -4,6 +4,16 @@
 
 // GInput is built with MSVC. MinGW's C++ destructor vtable layout is different;
 // never dispatch an MSVC interface through a MinGW virtual call expression.
+inline bool SkyGInputIsConnected(IGInputPad* pad) {
+    if (!pad) return false;
+#if defined(__MINGW32__)
+    using Fn = bool(__thiscall*)(const IGInputPad*);
+    auto vtable = *reinterpret_cast<void***>(pad);
+    return reinterpret_cast<Fn>(vtable[1])(pad);
+#else
+    return pad->IsPadConnected();
+#endif
+}
 inline bool SkyGInputHasPad(IGInputPad* pad) {
 #if defined(__MINGW32__)
     using Fn = bool(__thiscall*)(const IGInputPad*);

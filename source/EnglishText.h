@@ -1,4 +1,4 @@
-﻿// Built-in fallback. Keep synchronized with resources/*/scripts/SkyUI/text/american.txt.
+// Built-in fallback. Keep synchronized with resources/*/scripts/SkyUI/text/american.txt.
 #pragma once
 inline constexpr char SkyEnglishText[] = R"SKYTEXT(# SkyUI private frontend strings; stock GXT is never replaced.
 [FEC_ACC]
@@ -18,12 +18,6 @@ Camera
 
 [FEC_CAW]
 Fire weapon
-
-[FEC_CCF]
-Control layout
-
-[FEC_CDP]
-Display controls
 
 [FEC_CEN]
 Center camera
@@ -223,9 +217,6 @@ Action
 [FEC_VES]
 Steer
 
-[FEC_VIB]
-Vibration
-
 [FEC_ZSI]
 Zoom in
 
@@ -279,9 +270,6 @@ Advanced settings
 
 [FEH_LAN]
 Language
-
-[FET_CTL]
-Controller
 
 [FEO_LAN]
 Language
@@ -422,13 +410,51 @@ Map
 [FEH_STA]
 Stats
 
+
+[SK_GRF]
+Graphismes
+[SK_GRD]
+Grafik
+[SK_GRI]
+Grafica
+[SK_GRS]
+Graficos
+[SK_GRA]
+Graphics
+
 [SK_ASPR]
-ASPECT RATIO
+Aspect Ratio
+
+[SKLANG]
+Language
 
 [SKCTRL]
 Controller
-[SK_GRA]
-Graphics
+
+[SK_MODC]
+Mod Configuration
+
+[SK_MODL]
+Mod Config
+
+
+[SK_MLEL]
+Enable Logging
+
+[SK_MLLF]
+Log Immediate Flush
+
+[SK_MLLS]
+Log Maximum Size
+
+[SK_MLRR]
+Refresh Modifications
+
+[SK_MLRA]
+Automatic Refresh
+
+[SK_MLMM]
+Modifications
 )SKYTEXT";
 
 

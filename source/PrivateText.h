@@ -2,6 +2,7 @@
 #include "TextLoader.h"
 #include "TextCatalog.h"
 #include "EnglishText.h"
+#include "BuiltInLanguages.h"
 #include "CText.h"
 #include <fstream>
 
@@ -39,9 +40,25 @@ public:
     }
     bool Load(const std::string& path) {
         if (!ready) Clear();
-        std::ifstream file(path, std::ios::binary);
-        if (!file) return false;
-        Read(file);
+
+        const char* catalog = nullptr;
+
+        if (path.find("american.txt") != std::string::npos)
+            catalog = SkyEnglishText;
+        else if (path.find("french.txt") != std::string::npos)
+            catalog = SkyFrenchText;
+        else if (path.find("german.txt") != std::string::npos)
+            catalog = SkyGermanText;
+        else if (path.find("italian.txt") != std::string::npos)
+            catalog = SkyItalianText;
+        else if (path.find("spanish.txt") != std::string::npos)
+            catalog = SkySpanishText;
+
+        if (!catalog)
+            return false;
+
+        std::istringstream input(catalog);
+        Read(input);
         return true;
     }
     const plugin::char_t* Get(const char* key) {
