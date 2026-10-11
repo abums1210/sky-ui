@@ -1,0 +1,36 @@
+[SK_GRA]
+Graphismes
+
+[SK_ASPR]
+Format d'image
+
+[SKLANG]
+Langue
+
+[SKCTRL]
+Manette
+
+[SK_MODC]
+Configuration des mods
+
+[SK_MODL]
+Config. mods
+
+[SK_MLEL]
+Activer la journalisation
+
+[SK_MLLF]
+Écriture immédiate du journal
+
+[SK_MLLS]
+Taille maximale du journal
+
+[SK_MLRR]
+Actualiser les modifications
+
+[SK_MLRA]
+Actualisation automatique
+
+[SK_MLMM]
+Modifications
+

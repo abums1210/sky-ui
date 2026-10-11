@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -12,11 +12,14 @@ struct SkyMenuOptions {
     bool reduceMotion = false;
 
     // SA map border
+    bool mapBorderEnabled = false;
+    bool mapLegendFix = true;
     bool mapRemoveBorder = true;
     int mapBorderR = 0;
     int mapBorderG = 0;
     int mapBorderB = 0;
     int mapBorderA = 255;
+    bool modloaderPromptRight = false;
     int promptMode = 0; // 0 automatic, 1 keyboard/mouse, 2 controller (visual only)
     float aspectOverride = 0.0f;
     float animationSpeed = 1.0f;
@@ -50,6 +53,34 @@ struct SkyMenuOptions {
         showGInputHint = GetPrivateProfileIntA("UI", "bShowGInputHint", 1, path.c_str()) != 0;
         reduceMotion = GetPrivateProfileIntA("UI", "bReduceMotion", 0, path.c_str()) != 0;
         ps2TripSkip = GetPrivateProfileIntA("HUD", "bPS2TripSkip", 1, path.c_str()) != 0;
+        // SKYUI_MAP_BORDER_INI_LOADING
+        // SKYUI_MAP_BORDER_OVERRIDE_TOGGLE_V3
+        // Disabled by default: preserve native map border behavior.
+        mapBorderEnabled =
+            GetPrivateProfileIntA("MAP", "enabled", 0, path.c_str()) != 0;
+        // SKYUI_MAP_LEGEND_FIX_INI_V1
+        // Independent of the map border override.
+        // Default enabled to preserve SkyUI's improved legend.
+        mapLegendFix =
+            GetPrivateProfileIntA(
+                "MAP", "map_legend_fix", 1, path.c_str()) != 0;
+        mapRemoveBorder =
+            GetPrivateProfileIntA("MAP", "remove_border", 1, path.c_str()) != 0;
+
+        mapBorderR = std::clamp(int(GetPrivateProfileIntA(
+            "MAP", "border_color_r", 0, path.c_str())), 0, 255);
+        mapBorderG = std::clamp(int(GetPrivateProfileIntA(
+            "MAP", "border_color_g", 0, path.c_str())), 0, 255);
+        mapBorderB = std::clamp(int(GetPrivateProfileIntA(
+            "MAP", "border_color_b", 0, path.c_str())), 0, 255);
+        mapBorderA = std::clamp(int(GetPrivateProfileIntA(
+            "MAP", "border_color_a", 255, path.c_str())), 0, 255);
+        // SKYUI_MODLOADER_PROMPT_INI_V1
+        // 0 = original position
+        // 1 = bottom-right, below MOVE
+        modloaderPromptRight =
+            GetPrivateProfileIntA(
+                "MODLOADER", "modloader_prompt", 0, path.c_str()) != 0;
         promptMode = std::clamp(int(GetPrivateProfileIntA("UI", "iPromptMode", 0, path.c_str())), 0, 2);
         char text[64];
         GetPrivateProfileStringA("UI", "fMenuAspectRatio", "0", text, sizeof(text), path.c_str());

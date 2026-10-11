@@ -58,6 +58,7 @@
 #include "d3d9.h"
 #include "CFileMgr.h"
 #include "CHud.h"
+#include "CRadar.h"
 #include "CMessages.h"
 #endif
 
@@ -456,23 +457,6 @@ static inline bool modLoaderTabHitboxesValid = false;
     // GInput is optional, but controller mode is available only when
     // the external GInput plugin exposes its runtime interface.
     // SkyUI does not own GInput settings or INI state.
-        // SKYUI_INPUT_DEBUG_V1
-#ifdef GTASA
-    static inline void SkyInputDebug(const char* category, const char* message) {
-        FILE* f = nullptr;
-        if (fopen_s(&f, "SkyUI_InputDebug.log", "a") != 0 || !f)
-            return;
-
-        SYSTEMTIME now;
-        GetLocalTime(&now);
-
-        fprintf(f, "[%02u:%02u:%02u] [%s] %s\n",
-            now.wHour, now.wMinute, now.wSecond,
-            category, message);
-
-        fclose(f);
-    }
-#endif
     static inline IGInputPad* skyGInputPad = nullptr;
     static inline bool skyGInputChecked = false;
 
@@ -483,21 +467,10 @@ static inline bool modLoaderTabHitboxesValid = false;
             IGInputPad* pad = nullptr;
             const bool loaded = GInput_Load(&pad);
 
-#ifdef GTASA
-            SkyInputDebug("GINPUT",
-                loaded && pad ? "GInput_Load SUCCESS; interface valid"
-                              : "GInput_Load FAILED or interface null");
-#endif
 
             if (loaded && pad) {
                 skyGInputPad = pad;
 
-#ifdef GTASA
-                // DIAGNOSTIC ONLY:
-                // Restore vanilla GTA call at 0x71A2C4 after GInput has loaded.
-                // Vanilla: CALL 0x718F00
-                // DIAGNOSTIC: GInput call restoration disabled
-#endif
             }
         }
 
@@ -516,33 +489,6 @@ static inline bool modLoaderTabHitboxesValid = false;
         const bool result =
             connected && lastInputWasPad;
 
-#ifdef GTASA
-        static int lastConnected = -1;
-        static int lastInput = -1;
-        static int lastResult = -1;
-
-        if (lastConnected != int(connected) ||
-            lastInput != int(lastInputWasPad) ||
-            lastResult != int(result)) {
-
-            char message[256];
-
-            sprintf_s(
-                message,
-                "api=%d connected=%d lastInputPad=%d hasPad=%d",
-                apiReady ? 1 : 0,
-                connected ? 1 : 0,
-                lastInputWasPad ? 1 : 0,
-                result ? 1 : 0
-            );
-
-            SkyInputDebug("PAD", message);
-
-            lastConnected = int(connected);
-            lastInput = int(lastInputWasPad);
-            lastResult = int(result);
-        }
-#endif
 
         return result;
     }
@@ -580,6 +526,7 @@ static inline bool modLoaderTabHitboxesValid = false;
         PCBTN_RIGHT,
         PCBTN_UP,
         PCBTN_DOWN,
+        PCBTN_SPACE,
         NUM_PC_BTNS
     };
 
@@ -593,10 +540,11 @@ static inline bool modLoaderTabHitboxesValid = false;
         "MWH",
         "L",
         "2",
-        "left",
-        "right",
-        "up",
-        "down"
+        "37",
+        "39",
+        "38",
+        "40",
+        "32"
     };
 
     // SkyUI frontend helper texture from models\fronten_SkyUI.txd.
@@ -1092,6 +1040,9 @@ static inline bool modLoaderTabHitboxesValid = false;
     static inline std::unordered_map<uint32_t, uint32_t> menuOptionOrientationsMap = {};
     static inline SkyCallbacks<void(*)(bool)> saveOrLoadCallbacks = {};
 
+#ifdef GTASA
+    static inline bool pendingLanguageReinit = false;
+#endif
     static inline void ProcessMenuOptionsCB(MenuOptionCB cb) {
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma comment(linker, "/EXPORT:" __FUNCTION__"=" __FUNCDNAME__)
@@ -1764,71 +1715,7 @@ const int count = static_cast<int>(settings.options.size());
     //
     // FEDS_SE / FEDS_BA / FEDSBAC are SkyUI helper-state aliases,
     // not the localized GXT entries themselves.
-
-        static inline void LogMeasuredHelperState(
-        const std::string& key,
-        const char* path,
-        const plugin::char_t* nativeText,
-        const plugin::char_t* returnedText
-    ) {
-        static std::string seen[64];
-        static size_t seenCount = 0;
-
-        const std::string native =
-            nativeText ? nativeText : "";
-
-        const std::string returned =
-            returnedText ? returnedText : "";
-
-        const bool nativeToken =
-            native.find('~') != std::string::npos;
-
-        const bool returnedToken =
-            returned.find('~') != std::string::npos;
-
-        char buffer[1024];
-
-        sprintf_s(
-            buffer,
-            "[HELPER] key=%s path=%s promptMode=%d hasPad=%d layout=%d nativeToken=%d returnedToken=%d native=\"%.100s\" returned=\"%.100s\"",
-            key.c_str(),
-            path ? path : "-",
-            skyMenuOptions.promptMode,
-            HasPadInHands() ? 1 : 0,
-            GetLiveControllerLayout(),
-            nativeToken ? 1 : 0,
-            returnedToken ? 1 : 0,
-            native.c_str(),
-            returned.c_str()
-        );
-
-        const std::string entry = buffer;
-
-        for (size_t i = 0; i < seenCount; ++i) {
-            if (seen[i] == entry)
-                return;
-        }
-
-        if (seenCount >= 64)
-            return;
-
-        seen[seenCount++] = entry;
-
-        FILE* file = nullptr;
-
-        if (
-            fopen_s(
-                &file,
-                "SkyUI_HelperSprites.log",
-                "a"
-            ) == 0 &&
-            file
-        ) {
-            fprintf(file, "%s\n", buffer);
-            fclose(file);
-        }
-    }
-static inline const plugin::char_t* GetGtaHelperText(
+    static inline const plugin::char_t* GetGtaHelperText(
         const std::string& key
     ) {
         const char* gxtKey = key.c_str();
@@ -1844,6 +1731,32 @@ static inline const plugin::char_t* GetGtaHelperText(
 
         const plugin::char_t* nativeText =
             TheText.Get(gxtKey);
+
+        // SKYUI_MAP_PC_STRIP_CONTROLLER_CODES
+        // PC map helpers use SkyUI's keyboard/mouse sprites.
+        // Strip native GXT glyph tokens before GTA/GInput renders them.
+        // Controller layouts 1 and 2 retain their existing behavior.
+        if (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
+            !ShowControllerNavigationPrompts()) {
+
+            cleanText = nativeText ? nativeText : "";
+
+            for (size_t pos = 0; pos < cleanText.size();) {
+                if (cleanText[pos] == '~') {
+                    const size_t close =
+                        cleanText.find('~', pos + 1);
+
+                    if (close != std::string::npos) {
+                        cleanText.erase(pos, close - pos + 1);
+                        continue;
+                    }
+                }
+
+                ++pos;
+            }
+
+            return cleanText.c_str();
+        }
 
         // The custom SkyUI controller renderer owns only:
         //
@@ -1910,11 +1823,6 @@ static inline const plugin::char_t* GetGtaHelperText(
             // Keep the localized GXT caption, but strip GTA/GInput's
             // embedded control glyph so we do not draw it twice.
             if (!customControllerHelper) {
-                LogMeasuredHelperState(
-                    key,
-                    "NATIVE",
-                    nativeText,
-                    nativeText);
 
                 return nativeText;
             }
@@ -1934,29 +1842,13 @@ static inline const plugin::char_t* GetGtaHelperText(
                     cleanText.find('~', pos + 1);
 
                 if (close != std::string::npos) {
-                    const std::string token = cleanText.substr(pos, close - pos + 1);
-
-                    // Only strip known button glyph markers.
-                    if (token == "~x~" || token == "~o~" || token == "~t~" ||
-                        token == "~u~" || token == "~d~" ||
-                        token == "~<~" || token == "~>~") {
-                        cleanText.erase(pos, close - pos + 1);
-                        continue;
-                    }
-
-                    pos = close + 1;
+                    cleanText.erase(pos, close - pos + 1);
                     continue;
                 }
             }
 
             ++pos;
         }
-
-        LogMeasuredHelperState(
-            key,
-            "STRIPPED",
-            nativeText,
-            cleanText.c_str());
 
         return cleanText.c_str();
     }
@@ -2593,13 +2485,12 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 _this->m_bFrontEnd_ReloadObrTxtGxt = true;
                 _this->InitialiseChangedLanguageSettings();
 #elif GTASA
-                // Apply the selected GTA SA language immediately.
+                // SKYUI_REFERENCE_LANGUAGE_STATE
                 _this->m_nPrefsPrevLanguage = 0x9D;
                 _this->m_bReinitLanguageSettings = true;
+                pendingLanguageReinit = true;
 
-                _this->InitialiseChangedLanguageSettings(false);
-
-                // Keep SkyUI's private strings synchronized.
+                // Preserve existing private translations.
                 UpdateText(_this);
                 previousLanguage = _this->m_nPrefsLanguage;
 #else
@@ -2832,7 +2723,9 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         }
 #endif
 #elif GTASA
-        if (aScreens[_this->m_nCurrentMenuPage].m_ScreenName[0] != '\0') {
+        if (!(_this->m_nCurrentMenuPage == MENUPAGE_MAP &&
+              currentInput == INPUT_STANDARD) &&
+            aScreens[_this->m_nCurrentMenuPage].m_ScreenName[0] != '\0') {
             CFont::SetProportional(true);
             #ifdef GTASA
         CFont::SetBackground(false, false);
@@ -2857,56 +2750,6 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
     static constexpr float SKY_HELPER_SPRITE_SIZE = 16.4f;
 static constexpr float SKY_HELPER_SPRITE_GAP = 2.0f;
 static constexpr float SKY_HELPER_TEXT_GAP = 4.0f;
-    static inline void LogSkyControllerHelper(
-        const char* path,
-        const std::string& key,
-        int32_t sprite,
-        float drawX,
-        float iconY,
-        float iconSize
-    ) {
-        static FILE* logFile = nullptr;
-
-        if (!logFile) {
-            logFile = fopen(
-                "skyui-helper-runtime.log",
-                "a"
-            );
-
-            if (logFile) {
-                fprintf(
-                    logFile,
-                    "\n=== SkyUI helper runtime session ===\n"
-                );
-                fflush(logFile);
-            }
-        }
-
-        if (!logFile)
-            return;
-
-        fprintf(
-            logFile,
-            "%s key=%s sprite=%d family=%s layout=%d "
-            "x=%.4f y=%.4f size=%.4f\n",
-            path,
-            key.c_str(),
-            sprite,
-            controllerPlayStationButtons ? "PS3" : "X360",
-            (
-                (
-                    (prefsConfigSetup + 1)
-                ) == 2
-                    ? 2
-                    : 1
-            ),
-            drawX,
-            iconY,
-            iconSize
-        );
-
-        fflush(logFile);
-    }
     static inline void DrawSkyHelperSprite(
         CSprite2d& sprite,
         float x,
@@ -2953,9 +2796,7 @@ static inline bool DrawPcHelpPrompt(
             PCBTN_LEFT, PCBTN_RIGHT
         };
 
-        static const int32_t moveSprites[] = {
-            PCBTN_UP, PCBTN_DOWN, PCBTN_LEFT, PCBTN_RIGHT
-        };
+        static const int32_t moveSprites[] = { PCBTN_LEFT, PCBTN_UP, PCBTN_RIGHT, PCBTN_DOWN };
 
         static const int32_t zoomSprites[] = {
             PCBTN_MOUSE_WHEEL
@@ -2967,6 +2808,11 @@ static inline bool DrawPcHelpPrompt(
 
         static const int32_t markerSprites[] = {
             PCBTN_MOUSE_RIGHT
+        };
+
+        // PC Map Blip Menu uses the Spacebar texture (32).
+        static const int32_t blipMenuSprites[] = {
+            PCBTN_SPACE
         };
 
         if (key == "FE_HLPH" || key == "FEDS_SE") {
@@ -3000,8 +2846,7 @@ static inline bool DrawPcHelpPrompt(
         ) {
             // PC mode owns this helper.
             // Never fall through to GTA/GInput here.
-            sprites = horizontalSprites;
-            spriteCount = 2;
+            sprites = moveSprites; spriteCount = 4;
             label = GetGtaHelperText(key);
         }
         else if (key == "FE_HLPA") {
@@ -3015,7 +2860,15 @@ static inline bool DrawPcHelpPrompt(
             spriteCount = 1;
             label = GetGtaHelperText(key);
         }
-        else if (key == "FE_HLPT" || key == "FE_HLPC") {
+        else if (key == "FE_HLPT") {
+            sprites =
+                FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP
+                    ? blipMenuSprites
+                    : markerSprites;
+            spriteCount = 1;
+            label = GetGtaHelperText(key);
+        }
+        else if (key == "FE_HLPC") {
             sprites = markerSprites;
             spriteCount = 1;
             label = GetGtaHelperText(key);
@@ -3479,14 +3332,6 @@ const float labelWidth = CFont::GetStringWidth(label, true);
                     return false;
                 }
 
-                LogSkyControllerHelper(
-                    "ACTION",
-                    key,
-                    sprite,
-                    drawX,
-                    iconY,
-                    iconSize);
-
                 DrawSkyHelperSprite(
                     sprites[sprite],
                     drawX,
@@ -3608,10 +3453,47 @@ static inline void DrawHelpText(CMenuManager* _this) {
         for (auto& it : helpTexts) {
 #ifdef GTASA
             if (i >= 6) break;
-            static constexpr int helpRows[] = {0, 1, 2, 2, 0, 1};
-            orientRight = i >= 3;
-            x = orientRight ? SCREEN_WIDTH - ScaleX(32.0f) : startx;
-            y = starty + ScaleY(spacing * helpRows[i]);
+            // SKYUI_MAP_HELPER_3_COLUMN_LAYOUT
+            if (_this->m_nCurrentMenuPage == MENUPAGE_MAP) {
+                // Original SkyUI 1.3 grouping:
+                // Left:   Legend / Back
+                // Center: Zoom / Target
+                // Right:  Scroll / Blip Menu
+
+                static constexpr int mapColumns[] = {0, 0, 1, 1, 2, 2};
+                static constexpr int mapRows[] = {0, 1, 0, 1, 0, 1};
+
+                const int column = mapColumns[i];
+
+                const float leftX = ScaleX(32.0f);
+                const float centerX = SCREEN_WIDTH * 0.41f; // Center map helper group visually
+                const float rightX = SCREEN_WIDTH - ScaleX(32.0f);
+
+                orientRight = column == 2;
+
+                x = column == 0 ? leftX :
+                    column == 1 ? centerX : rightX;
+
+                y = starty + ScaleY(spacing * mapRows[i]);
+            }
+            else {
+                // Preserve original layout on every other page.
+                static constexpr int helpRows[] = {0, 1, 2, 2, 0, 1};
+
+                orientRight = i >= 3;
+                x = orientRight ? SCREEN_WIDTH - ScaleX(32.0f) : startx;
+                y = starty + ScaleY(spacing * helpRows[i]);
+                // SKYUI_MODLOADER_PROMPT_RIGHT_V1
+                // Move icon and label together.
+                // Restrict this adjustment to GAME > MOD CONFIG.
+                if (skyMenuOptions.modloaderPromptRight &&
+                    _this->m_nCurrentMenuPage == MENUPAGE_NEW_GAME &&
+                    it == "SK_MODL") {
+
+                    orientRight = true;
+                    x = SCREEN_WIDTH - ScaleX(32.0f);
+                }
+            }
 #endif
             if (!it.empty()) {
                 #ifdef GTASA
@@ -3621,10 +3503,15 @@ static inline void DrawHelpText(CMenuManager* _this) {
                     it == "FE_HLPO" ||
                     it == "FEDS_AM";
 
+                // Map helpers follow the selected prompt mode.
+                // PC: keyboard/mouse sprites only.
+                // Controller: correct sprites for layout 1 or 2.
                 const bool controllerMode =
-                    navigationHelper
+                    (_this->m_nCurrentMenuPage == MENUPAGE_MAP)
                         ? ShowControllerNavigationPrompts()
-                        : ShowControllerPrompts();
+                        : (navigationHelper
+                            ? ShowControllerNavigationPrompts()
+                            : ShowControllerPrompts());
 
                 const bool promptDrawn =
                     controllerMode
@@ -4775,6 +4662,8 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 c = CRGBA(HUD_COLOUR_WHITE, GetAlpha());
 #endif
 
+            const bool wasSelectedTab = (currentTab == i);
+
             if (hover && currentTab != i) {
 #ifdef GTA3
                 c = CRGBA(HUD_COLOUR_GREYLIGHT, GetAlpha());
@@ -4790,12 +4679,34 @@ static inline void DrawHelpText(CMenuManager* _this) {
             }
 
             // Clicking the already-selected tab should enter its page too.
-            if (hover == 2 && currentTab == i && currentInput == INPUT_TAB) {
+            if (hover == 2 && wasSelectedTab && currentInput == INPUT_TAB) {
                 EnterTab(_this, i, true);
             }
 
-            CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
-            CFont::SetColor(c);
+            #ifdef GTASA
+            // SKYUI_MOUSE_HOVER_YELLOW
+            // Override tab text color only while the mouse is hovering.
+            if (hover && _this->m_bShowMouse) {
+                c = CRGBA(226, 192, 99, GetAlpha());
+            }
+#endif
+CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
+            #ifdef GTASA
+            // SKYUI_UNIFIED_TAB_SELECTION_YELLOW
+            // Mouse, keyboard and controller selection: yellow.
+            // Entered/active menu: white.
+            const bool selectedTab = (currentTab == i);
+            const bool browsingTabs = (currentInput == INPUT_TAB);
+            const bool mouseHovering = (hover != 0) && _this->m_bShowMouse;
+
+            if (selectedTab && !browsingTabs) {
+                c = CRGBA(255, 255, 255, GetAlpha());
+            }
+            else if ((selectedTab && browsingTabs) || mouseHovering) {
+                c = CRGBA(226, 192, 99, GetAlpha());
+            }
+#endif
+CFont::SetColor(c);
 
 #ifdef GTASA
             PrintSkyTabTracked(x, y, str);
@@ -5164,12 +5075,6 @@ CFont::SetScaleForCurrentlanguage(
             return textLoader.Get(key);
         };
 
-#ifdef GTASA
-        FILE* audit = fopen(
-            "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_TextHookAudit.txt",
-            "w"
-        );
-#endif
 
         for (uintptr_t site : SkyTextCalls) {
             const uint8_t opcode =
@@ -5183,21 +5088,6 @@ CFont::SetScaleForCurrentlanguage(
                     *reinterpret_cast<const int32_t*>(site + 1);
             }
 
-#ifdef GTASA
-            if (audit) {
-                fprintf(
-                    audit,
-                    "site=%08X opcode=%02X target=%08X expected=%08X %s\n",
-                    static_cast<unsigned>(site),
-                    static_cast<unsigned>(opcode),
-                    static_cast<unsigned>(target),
-                    static_cast<unsigned>(SkyTextTarget),
-                    (opcode == 0xE8 && target == SkyTextTarget)
-                        ? "HOOKED"
-                        : "SKIPPED"
-                );
-            }
-#endif
 
             if (opcode != 0xE8)
                 continue;
@@ -5218,10 +5108,6 @@ CFont::SetScaleForCurrentlanguage(
             );
         }
 
-#ifdef GTASA
-        if (audit)
-            fclose(audit);
-#endif
     }
     static inline void InitAfterRw() {
         if (initialised)
@@ -5720,7 +5606,7 @@ CFont::SetScaleForCurrentlanguage(
                 CTxdStore::PushCurrentTxd();
                 CTxdStore::SetCurrentTxd(skyFrontendTxdSlot);
 
-                skyPs3SelectSprite.SetTexture("ps3_select");
+                skyPs3SelectSprite.SetTexture("x360_back");
 
                 CTxdStore::PopCurrentTxd();
                 skyFrontendTxdAvailable = true;
@@ -6767,7 +6653,26 @@ CFont::SetScaleForCurrentlanguage(
 
             modLoaderTabHitboxes[index] = rect;
 
-            CFont::SetColor(colour);
+                        // SKYUI_MODLOADER_GOLD_SELECTION
+            // Match normal SkyUI mouse, keyboard and controller tab colors.
+            const bool selectedModLoaderTab = (currentTab == tab);
+            const bool browsingModLoaderTabs = (currentInput == INPUT_TAB);
+
+            const bool modLoaderMouseHover =
+                menu->m_bShowMouse &&
+                menu->m_nMousePosX >= rect.left &&
+                menu->m_nMousePosX <= rect.right &&
+                menu->m_nMousePosY >= rect.top &&
+                menu->m_nMousePosY <= rect.bottom;
+
+            if (selectedModLoaderTab && !browsingModLoaderTabs) {
+                colour = CRGBA(255, 255, 255, GetAlpha());
+            }
+            else if ((selectedModLoaderTab && browsingModLoaderTabs) ||
+                     modLoaderMouseHover) {
+                colour = CRGBA(226, 192, 99, GetAlpha());
+            }
+CFont::SetColor(colour);
             PrintSkyTabTracked(x, y, str);
 
             x += width + spacing;
@@ -6859,11 +6764,283 @@ CFont::SetScaleForCurrentlanguage(
         }
 
         // Preserve ModLoader's native GXT keys and runtime text.
+        // SKYUI_MAP_AREA_NAME_NATIVE_DRAW_OFFSET
+        // Temporary map-only position adjustment.
+        static float skyAreaDrawY = 0.0f;
+
+        const bool mapAreaPage =
+            menu && menu->m_nCurrentMenuPage == MENUPAGE_MAP;
+
+        const uint32_t mapAreaOriginalRef = mapAreaPage
+            ? *reinterpret_cast<const uint32_t*>(0x575F4A)
+            : 0u;
+
+        const bool mapAreaCanAdjust =
+            mapAreaPage && SCREEN_HEIGHT > 0.0f &&
+            (mapAreaOriginalRef == 0x865350 ||
+             mapAreaOriginalRef == 0x858FCC);
+
+        if (mapAreaCanAdjust) {
+            const float originalY =
+                *reinterpret_cast<const float*>(
+                    static_cast<uintptr_t>(mapAreaOriginalRef));
+
+            constexpr float skyAreaReferenceHeight = 1080.0f;
+            // Preserve the approved 1080p offset proportionally.
+            skyAreaDrawY = originalY + (20.0f / skyAreaReferenceHeight);
+
+            plugin::patch::SetInt(
+                0x575F4A,
+                static_cast<int32_t>(
+                    reinterpret_cast<uintptr_t>(&skyAreaDrawY)));
+        }
+
+        // SKYUI_MAP_LEGEND_FIX_TOGGLE_V1
+        // SKYUI_MAP_LEGEND_LAYOUT_UP_30PX
+        // GTA SA 1.0 US native map legend positioning.
+        // Experimentally shift background and columns upward.
+
+        static float skyLegendAdjusted[5] = {};
+
+        const uintptr_t skyLegendOperands[5] = {
+            0x576048, // Background top
+            0x576243, // Legend column
+            0x576198, // Legend column
+            0x575FFA, // Native row-height increment
+            0x575FD0  // Background height-loop origin
+        };
+
+        uint32_t skyLegendOriginal[5] = {};
+
+        bool skyLegendActive = false;
+
+        if (skyMenuOptions.mapLegendFix && menu &&
+            menu->m_nCurrentMenuPage == MENUPAGE_MAP &&
+            SCREEN_HEIGHT > 0.0f) {
+
+            bool refsValid = true;
+
+            for (int i = 0; i < 5; ++i) {
+                skyLegendOriginal[i] =
+                    *reinterpret_cast<const uint32_t*>(
+                        skyLegendOperands[i]);
+
+                // Only accept references into GTA's
+                // expected constant-data region.
+                if (skyLegendOriginal[i] < 0x850000 ||
+                    skyLegendOriginal[i] >= 0x870000) {
+                    refsValid = false;
+                }
+            }
+
+            if (refsValid) {
+                float originalValues[5] = {};
+
+                for (int i = 0; i < 5; ++i) {
+                    originalValues[i] =
+                        *reinterpret_cast<const float*>(
+                            static_cast<uintptr_t>(
+                                skyLegendOriginal[i]));
+                }
+
+                // Validate expected native legend constants.
+                if (skyLegendOriginal[4] == skyLegendOriginal[0] &&
+                    originalValues[0] > 0.15f &&
+                    originalValues[0] < 0.30f &&
+                    originalValues[1] > 0.15f &&
+                    originalValues[1] < 0.30f &&
+                    originalValues[2] > 0.15f &&
+                    originalValues[2] < 0.30f &&
+                    originalValues[3] > 0.02f &&
+                    originalValues[3] < 0.08f) {
+
+                    // SKYUI_LEGEND_11_ROW_PIVOT_V2
+                    // GTA SA 1.0 US native Map Legend.
+                    // Center smaller legends normally.
+                    // After 11 rows, move upward progressively.
+
+                    const uint16_t legendCount =
+                        *reinterpret_cast<const volatile uint16_t*>(
+                            0xBA86B8);
+
+                    const unsigned int legendRows =
+                        legendCount == 0u
+                            ? 1u
+                            : (static_cast<unsigned int>(legendCount) + 1u) / 2u;
+
+                    constexpr unsigned int pivotRows = 11u;
+
+                    // GTA native row spacing, normalized to 448 units.
+                    const float nativeRowPitch = originalValues[3];
+
+                    // Native row-dependent background height estimate.
+                    const float nativePanelHeight =
+                        (static_cast<float>(legendRows) + 2.0f) *
+                        nativeRowPitch;
+
+                    constexpr float titleOverhang = 16.0f / 448.0f;
+                    constexpr float screenMargin = 0.02f;
+
+                    // Basic center for the complete legend envelope.
+                    const float centeredTop =
+                        (1.0f - nativePanelHeight + titleOverhang) *
+                        0.5f;
+
+                    // Additional upward movement above 11 rows.
+                    // This supplements normal half-row centering.
+                    constexpr float extraLiftPerRow = 0.35f;
+
+                    const unsigned int overflowRows =
+                        legendRows > pivotRows
+                            ? legendRows - pivotRows
+                            : 0u;
+
+                    const float extraLift =
+                        static_cast<float>(overflowRows) *
+                        nativeRowPitch *
+                        extraLiftPerRow;
+
+                    const float desiredTop =
+                        centeredTop - extraLift;
+
+                    // Protect the title and maintain screen boundaries.
+                    const float minimumTop =
+                        titleOverhang + screenMargin;
+
+                    const float maximumTop =
+                        1.0f - nativePanelHeight - screenMargin;
+
+                    const float targetTop =
+                        maximumTop >= minimumTop
+                            ? std::max(
+                                minimumTop,
+                                std::min(desiredTop, maximumTop))
+                            : minimumTop;
+
+                    // Existing delta calculation remains below.
+const float delta =
+                        originalValues[0] - targetTop;
+
+                    // Move the background and both columns together.
+                    for (int i = 0; i < 3; ++i) {
+                        skyLegendAdjusted[i] =
+                            originalValues[i] - delta;
+                    }
+
+                    // Restore GTA's native row-dependent background sizing.
+                    // No experimental 0.820/0.945 multiplier.
+                    skyLegendAdjusted[3] = originalValues[3];
+
+                    // SKYUI_LEGEND_SYNC_BACKGROUND_ORIGIN
+                    // Move the background height-loop origin
+                    // together with the already-adjusted background top.
+                    skyLegendAdjusted[4] = skyLegendAdjusted[0];
+for (int i = 0; i < 5; ++i) {
+                        plugin::patch::SetInt(
+                            skyLegendOperands[i],
+                            static_cast<int32_t>(
+                                reinterpret_cast<uintptr_t>(
+                                    &skyLegendAdjusted[i])));
+                    }
+
+                    skyLegendActive = true;
+                }
+            }
+        }
+
         plugin::CallMethod<0x57B750, CMenuManager*>(menu);
+
+        // Restore native operands after the map draw.
+        if (skyLegendActive) {
+            for (int i = 0; i < 5; ++i) {
+                const uint32_t ourRef =
+                    static_cast<uint32_t>(
+                        reinterpret_cast<uintptr_t>(
+                            &skyLegendAdjusted[i]));
+
+                if (*reinterpret_cast<const uint32_t*>(
+                        skyLegendOperands[i]) == ourRef) {
+
+                    plugin::patch::SetInt(
+                        skyLegendOperands[i],
+                        static_cast<int32_t>(
+                            skyLegendOriginal[i]));
+                }
+            }
+        }
+
+        if (mapAreaCanAdjust) {
+            const uint32_t ourRef =
+                static_cast<uint32_t>(
+                    reinterpret_cast<uintptr_t>(&skyAreaDrawY));
+
+            if (*reinterpret_cast<const uint32_t*>(0x575F4A) == ourRef) {
+                plugin::patch::SetInt(
+                    0x575F4A,
+                    static_cast<int32_t>(mapAreaOriginalRef));
+            }
+        }
         deferSaCursor = false;
         SkyRenderStateGuard renderState;
 
-        // Match the original 1.3 SA frontend ordering:
+                // SKYUI_CUSTOM_OVERVIEW_BORDER_V2_DRAW
+        // Apply only to the pause-menu MAP preview.
+        // Never draw this border on the expanded map.
+        if (menu &&
+            menu->m_nCurrentMenuPage == MENUPAGE_MAP &&
+            currentInput != INPUT_STANDARD &&
+            skyMenuOptions.mapBorderEnabled &&
+            !skyMenuOptions.mapRemoveBorder &&
+            SCREEN_WIDTH > 0.0f &&
+            SCREEN_HEIGHT > 0.0f) {
+
+            // Initial native 448-unit reference alignment.
+            // SKYUI_BORDER_NATIVE_SIZE_V4
+            const float mapSide = ScaleY(300.0f);
+            const float thickness = ScaleY(5.0f);
+
+            const float left = (SCREEN_WIDTH - mapSide) * 0.5f;
+            const float top = (SCREEN_HEIGHT - mapSide) * 0.5f;
+            const float right = left + mapSide;
+            const float bottom = top + mapSide;
+
+            const CRGBA frameColor(
+                static_cast<unsigned char>(skyMenuOptions.mapBorderR),
+                static_cast<unsigned char>(skyMenuOptions.mapBorderG),
+                static_cast<unsigned char>(skyMenuOptions.mapBorderB),
+                static_cast<unsigned char>(skyMenuOptions.mapBorderA)
+            );
+
+            RwRenderStateSet(
+                rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+            RwRenderStateSet(
+                rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+            RwRenderStateSet(
+                rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+            RwRenderStateSet(
+                rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+
+            CSprite2d::DrawRect(
+                CRect(left - thickness, top - thickness,
+                      right + thickness, top),
+                frameColor);
+
+            CSprite2d::DrawRect(
+                CRect(left - thickness, bottom,
+                      right + thickness, bottom + thickness),
+                frameColor);
+
+            CSprite2d::DrawRect(
+                CRect(left - thickness, top,
+                      left, bottom),
+                frameColor);
+
+            CSprite2d::DrawRect(
+                CRect(right, top,
+                      right + thickness, bottom),
+                frameColor);
+        }
+// Match the original 1.3 SA frontend ordering:
         // draw normal SkyUI chrome after the native frontend pass.
         DrawFront(menu);
 
@@ -6887,6 +7064,7 @@ CFont::SetScaleForCurrentlanguage(
         InstallSaCursor();
     }
 #endif
+
 
     SkyUI() {
         // Every inherited hook below uses the 1.0 address map.
@@ -6928,43 +7106,6 @@ CFont::SetScaleForCurrentlanguage(
 
         static int32_t previousOrientation = -1;
         auto drawLeftString = [](float, float y, wchar_t* str) {
-#ifdef GTASA
-            // STAGE3H_CONTROLLER_LABEL_DIAGNOSTIC
-            if (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PC) {
-                FILE* f = fopen(
-                    "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_ControllerLabelDebug.txt",
-                    "a"
-                );
-
-                if (f) {
-                    fprintf(
-                        f,
-                        "page=%d selected=%d loop=%u y=%.3f text=",
-                        FrontEndMenuManager.m_nCurrentMenuPage,
-                        FrontEndMenuManager.m_nCurrentMenuEntry,
-                        currentEntryOnLoopHackyHacky,
-                        y
-                    );
-
-                    if (str) {
-                        for (const wchar_t* p = str; *p; ++p) {
-                            const wchar_t c = *p;
-
-                            if (c >= 32 && c <= 126)
-                                fputc((char)c, f);
-                            else
-                                fputc('?', f);
-                        }
-                    }
-                    else {
-                        fprintf(f, "<null>");
-                    }
-
-                    fprintf(f, "\n");
-                    fclose(f);
-                }
-            }
-#endif
 
 
             CFont::Details.m_Color.a = std::min(CFont::Details.m_Color.a, (uint8_t)GetAlpha());
@@ -7260,6 +7401,21 @@ CFont::SetScaleForCurrentlanguage(
         plugin::patch::Nop(0x57516D, 4);
         plugin::patch::Nop(0x576307, 4);
 
+        // SKYUI_NATIVE_GREY_MAP_BORDER_NOP
+        // GTA SA 1.0 US: disable native grey overview-map border.
+        // Only patch the known five-byte original instruction.
+        const auto* skyNativeMapBorder =
+            reinterpret_cast<const uint8_t*>(0x5757B3);
+
+        if (skyMenuOptions.mapBorderEnabled &&
+            skyNativeMapBorder[0] == 0xE8 &&
+            skyNativeMapBorder[1] == 0xA8 &&
+            skyNativeMapBorder[2] == 0x23 &&
+            skyNativeMapBorder[3] == 0x1B &&
+            skyNativeMapBorder[4] == 0x00) {
+            plugin::patch::Nop(0x5757B3, 5);
+        }
+
         InstallSaFrontend();
         // Suppress stock labels only when our replacement pass is installed.
         if (saFrontendInstalled) plugin::patch::Nop(0x57E3AE, 5);
@@ -7310,7 +7466,12 @@ CFont::SetScaleForCurrentlanguage(
         };
 
         onProcess.after += [](CMenuManager* _this) {
-
+#ifdef GTASA
+            if (pendingLanguageReinit) {
+                pendingLanguageReinit = false;
+                _this->InitialiseChangedLanguageSettings(false);
+            }
+#endif
 
             if (_this->m_bMenuActive || _this->m_bSaveMenuActive) {
                 if (!menuActive) {
@@ -7344,15 +7505,6 @@ CFont::SetScaleForCurrentlanguage(
             void*,
             const char*
         ) = [](CText* text, void*, const char* key) -> const plugin::char_t* {
-            if (key && strncmp(key, "ML_", 3) == 0) {
-                FILE* log = fopen("SkyUI_ModLoaderTextHook.log", "a");
-                if (log) {
-                    fprintf(log, "key=%s page=%d\n",
-                        key,
-                        (int)FrontEndMenuManager.m_nCurrentMenuPage);
-                    fclose(log);
-                }
-            }
 
             if (modLoader &&
                 FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MODLOADER &&
@@ -7375,6 +7527,16 @@ CFont::SetScaleForCurrentlanguage(
                 }
             }
 
+            // SKYUI_PRIVATE_ENTRY_ROUTING
+            // SkyUI owns these labels independently of native GTA GXT.
+            if (key &&
+                (strncmp(key, "SK_", 3) == 0 ||
+                 strcmp(key, "SKLANG") == 0 ||
+                 strcmp(key, "SKCTRL") == 0)) {
+                return textLoader.Get(key);
+            }
+
+            // Leave all original GTA and other-mod keys native.
             return text->Get(key);
         };
 
@@ -7383,35 +7545,6 @@ CFont::SetScaleForCurrentlanguage(
         InstallPreservingHook(0x57990D, {0x49, 0x83, 0xE1, 0x0A, 0x83, 0xC1, 0x14}, [](plugin::patch::RegPack& regs) {
             auto* menu = reinterpret_cast<CMenuManager*>(regs.ebp);
 
-            if (menu &&
-                menu->m_nCurrentMenuPage == MENUPAGE_MODLOADER) {
-                static int diagnosticCount = 0;
-
-                if (diagnosticCount++ < 100) {
-                    FILE* log = nullptr;
-
-                    if (fopen_s(
-                            &log,
-                            "SkyUI_ML57990D.log",
-                            "a") == 0 && log) {
-
-                        const int32_t index =
-                            *reinterpret_cast<int32_t*>(
-                                regs.esp + 0x24
-                            );
-
-                        fprintf(
-                            log,
-                            "page=%d index=%d esi=%08X\n",
-                            (int)menu->m_nCurrentMenuPage,
-                            (int)index,
-                            (unsigned int)regs.esi
-                        );
-
-                        fclose(log);
-                    }
-                }
-            }
 
             const int32_t i =
                 *reinterpret_cast<int32_t*>(regs.esp + 0x130 - 0x10C);
@@ -7445,38 +7578,7 @@ CFont::SetScaleForCurrentlanguage(
 
                 for (const auto& entry : translations) {
                     if (!strcmp(key, entry.nativeKey)) {
-                        FILE* matchLog = nullptr;
-                        if (fopen_s(&matchLog, "SkyUI_ML_MATCH.log", "a") == 0 && matchLog) {
-                            fprintf(matchLog, "MATCH: index=%d key=%s translated=%s\n",
-                                i, key, entry.translatedKey);
-                            fclose(matchLog);
-                        }
                         const auto* translated = textLoader.Get(entry.translatedKey);
-
-                        static int translationLogCount = 0;
-                        if (translationLogCount++ < 30) {
-                            FILE* translationLog = nullptr;
-                            if (fopen_s(&translationLog, "SkyUI_ML_TRANSLATION.log", "a") == 0 && translationLog) {
-                                fprintf(translationLog,
-                                    "key=%s translation=%s pointer=%p\n",
-                                    entry.nativeKey,
-                                    entry.translatedKey,
-                                    static_cast<const void*>(translated));
-                                fclose(translationLog);
-                            }
-                        }
-
-                        static int textDumpCount = 0;
-                        if (translated && textDumpCount++ < 6) {
-                            FILE* dump = nullptr;
-                            if (fopen_s(&dump, "SkyUI_ML_TEXT_CODES.log", "a") == 0 && dump) {
-                                fprintf(dump, "%s -> %s :", entry.nativeKey, entry.translatedKey);
-                                for (int n = 0; n < 64 && translated[n] != 0; ++n)
-                                    fprintf(dump, " %02X", static_cast<unsigned char>(translated[n]));
-                                fprintf(dump, "\n");
-                                fclose(dump);
-                            }
-                        }
 
                         regs.esi = reinterpret_cast<uintptr_t>(translated);
                         return;
@@ -7590,124 +7692,61 @@ CFont::SetScaleForCurrentlanguage(
         static bool skyMapViewportActive = false;
 
         onDrawStandardMenu.before += [](CMenuManager* _this) {
-                    // SKYUI_SKCTRL_RUNTIME_LOOKUP
-        if (_this->m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PC) {
-            FILE* f = fopen(
-                "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_SKCTRL_Runtime.txt",
-                "w"
-            );
-
-            if (f) {
-                fprintf(f, "Language ID: %d\n",
-                    static_cast<int>(_this->m_nPrefsLanguage));
-
-                fprintf(f, "SKCTRL: %s\n", TheText.Get("SKCTRL"));
-                fprintf(f, "SKLANG: %s\n", TheText.Get("SKLANG"));
-fprintf(f, "FEH_LAN: %s\n", TheText.Get("FEH_LAN"));
-fprintf(f, "FEO_LAN: %s\n", TheText.Get("FEO_LAN"));
-
-            fprintf(f, "HASH SKCTRL: %08X\n",
-                CKeyGen::GetUppercaseKey("SKCTRL"));
-            fprintf(f, "HASH SKLANG: %08X\n",
-                CKeyGen::GetUppercaseKey("SKLANG"));
-            fprintf(f, "HASH SK_GRA: %08X\n",
-                CKeyGen::GetUppercaseKey("SK_GRA"));
-                fprintf(f, "SK_GRA: %s\n", TheText.Get("SK_GRA"));
-                fprintf(f, "FEH_DIS: %s\n", TheText.Get("FEH_DIS"));
-
-                fclose(f);
-            }
-        }
-            // STAGE3H_SA_CONTROLLER_DRAW_DIAGNOSTIC
-            if (_this->m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PC) {
-                FILE* f = fopen(
-                    "F:\\GTA SA FOLDER\\MODS\\DEV MODS\\sky ui test\\SkyUI_ControllerDrawDebug.txt",
-                    "w"
-                );
-
-                if (f) {
-                    fprintf(f, "page=%d selected=%d\n",
-                        _this->m_nCurrentMenuPage,
-                        _this->m_nCurrentMenuEntry);
-
-                    for (int i = 0; i < 4; ++i) {
-                        const auto& e =
-                            aScreens[MENUPAGE_CONTROLLER_PC].m_aEntries[i];
-
-                        fprintf(f,
-                            "entry=%d key=%s action=%u save=%u target=%d pad=%u x=%u y=%u align=%u\n",
-                            i,
-                            e.m_EntryName,
-                            static_cast<unsigned>(e.m_nAction),
-                            static_cast<unsigned>(e.m_nSaveSlot),
-                            static_cast<int>(e.m_nTargetMenu),
-                            static_cast<unsigned>(e.pad),
-                            static_cast<unsigned>(e.m_nX),
-                            static_cast<unsigned>(e.m_nY),
-                            static_cast<unsigned>(e.m_nAlign));
-                    }
-
-                    fclose(f);
-                }
-            }
             skyMapViewportActive = false;
 
-            if (_this->m_nCurrentMenuPage != MENUPAGE_MAP)
+            if (_this->m_nCurrentMenuPage != MENUPAGE_MAP) {
                 return;
+            }
 
-            // Border removed: leave the game's/current mod's viewport
-            // completely untouched.
-            if (skyMenuOptions.mapRemoveBorder)
-                return;
 
-            auto dev = (IDirect3DDevice9*)GetD3DDevice();
-            if (!dev)
-                return;
+#if 0 // SKYUI_TEMP_DISABLE_MAP_AREA_NAME_OFFSET
+                        // SKYUI_MAP_AREA_NAME_OFFSET
+            // GTA SA 1.0 US: map area-name position reference.
+            // Preserve the current source constant and move Y upward.
+            static float skyMapAreaNameY = 0.0f;
+            static float skyMapBaseAreaNameY = 0.0f;
+            static bool skyMapAreaNameReady = false;
 
-            if (FAILED(dev->GetViewport(&skyMapPreviousViewport)))
-                return;
+            const uintptr_t areaNameRef =
+                *reinterpret_cast<const uint32_t*>(0x575F4A);
 
-            // Fill the complete current viewport first. The native map
-            // will subsequently render into the centered square viewport,
-            // leaving this colour visible around it.
-            const D3DCOLOR borderColor =
-                D3DCOLOR_ARGB(
-                    static_cast<BYTE>(skyMenuOptions.mapBorderA),
-                    static_cast<BYTE>(skyMenuOptions.mapBorderR),
-                    static_cast<BYTE>(skyMenuOptions.mapBorderG),
-                    static_cast<BYTE>(skyMenuOptions.mapBorderB)
-                );
+            const uintptr_t ourAreaNameRef =
+                reinterpret_cast<uintptr_t>(&skyMapAreaNameY);
 
-            dev->Clear(
-                0,
-                nullptr,
-                D3DCLEAR_TARGET,
-                borderColor,
-                1.0f,
-                0
-            );
+            if (areaNameRef == 0x865350 ||
+                areaNameRef == 0x858FCC) {
 
-            D3DVIEWPORT9 viewport = skyMapPreviousViewport;
+                skyMapBaseAreaNameY =
+                    *reinterpret_cast<const float*>(0x858FCC);
 
-            const DWORD side =
-                (skyMapPreviousViewport.Width <
-                 skyMapPreviousViewport.Height)
-                    ? skyMapPreviousViewport.Width
-                    : skyMapPreviousViewport.Height;
+                skyMapAreaNameReady = true;
+            }
 
-            viewport.X =
-                skyMapPreviousViewport.X +
-                ((skyMapPreviousViewport.Width - side) / 2);
+            if (skyMapAreaNameReady &&
+                (areaNameRef == 0x865350 ||
+                 areaNameRef == 0x858FCC ||
+                 areaNameRef == ourAreaNameRef)) {
 
-            viewport.Y =
-                skyMapPreviousViewport.Y +
-                ((skyMapPreviousViewport.Height - side) / 2);
+                const float offsetY =
+                    10.0f * (
+                        static_cast<float>(DEFAULT_SCREEN_HEIGHT) /
+                        static_cast<float>(SCREEN_HEIGHT)
+                    );
 
-            viewport.Width = side;
-            viewport.Height = side;
+                skyMapAreaNameY = skyMapBaseAreaNameY - offsetY;
 
-            if (SUCCEEDED(dev->SetViewport(&viewport)))
-                skyMapViewportActive = true;
+                if (areaNameRef != ourAreaNameRef) {
+                    plugin::patch::SetInt(
+                        0x575F4A,
+                        static_cast<int32_t>(ourAreaNameRef)
+                    );
+                }
+            }
+#endif // SKYUI_TEMP_DISABLE_MAP_AREA_NAME_OFFSET
+            // SKYUI_CUSTOM_OVERVIEW_BORDER_V2
+            // Keep the native viewport unchanged.
+            // Do not clear the entire screen.
+            // Draw the frame after GTA's frontend rendering.
         };
 #endif
 
@@ -7871,6 +7910,31 @@ fprintf(f, "FEO_LAN: %s\n", TheText.Get("FEO_LAN"));
             }
 #endif
 
+#ifdef GTASA
+            // SKYUI_CONTROLLER_SETTINGS_BACK_INPUT_FIX
+            // Layout 1: Y/Triangle is Back, not B/Circle.
+            // Leave keyboard Esc and Layout 2 on their existing paths.
+            if (_this->m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PS2 &&
+                !SettingsActive() &&
+                currentInput == INPUT_STANDARD &&
+                prefsConfigSetup != PAD_IV_CONTROLS_MODE) {
+
+                CPad* pad = CPad::GetPad(0);
+
+                if (!pad->NewState.ButtonTriangle &&
+                     pad->OldState.ButtonTriangle) {
+                    EscTab(_this);
+                    ClearInput();
+                    return;
+                }
+
+                // Prevent GTA's native handler from treating B as Back.
+                if (pad->NewState.ButtonCircle ||
+                    pad->OldState.ButtonCircle) {
+                    return;
+                }
+            }
+#endif
 if (!KnownMenu(_this)) { _this->UserInput(); return; }
             if (!SettingsActive() && currentInput == INPUT_STANDARD) {
                 if (GetEsc() || GetEscGamePadOnly() || GetCheckHoverForStandardInput(_this)) {

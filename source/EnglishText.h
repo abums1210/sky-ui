@@ -1,6 +1,21 @@
 // Built-in fallback. Keep synchronized with resources/*/scripts/SkyUI/text/american.txt.
 #pragma once
 inline constexpr char SkyEnglishText[] = R"SKYTEXT(# SkyUI private frontend strings; stock GXT is never replaced.
+[FEL_ENG]
+English
+
+[FEL_FRE]
+French
+
+[FEL_GER]
+German
+
+[FEL_ITA]
+Italian
+
+[FEL_SPA]
+Spanish
+
 [FEC_ACC]
 Accelerate
 

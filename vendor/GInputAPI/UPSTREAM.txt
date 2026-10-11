@@ -1,0 +1,22 @@
+GInput API vendored for SkyUI
+
+Source repository:
+https://github.com/gennariarmando/classic-axis.git
+
+Branch:
+master
+
+Commit:
+74156ccc3c4f4f610fef5908d75c38f7f535c3c3
+
+Commit date:
+2026-05-16T08:00:06+02:00
+
+Commit subject:
+Merge pull request #33 from simpson1045/patch-1
+
+API:
+GInput 1.11
+
+Imported:
+2026-10-04T14:32:51+08:00

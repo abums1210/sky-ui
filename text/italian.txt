@@ -1,0 +1,36 @@
+[SK_GRA]
+Grafica
+
+[SK_ASPR]
+Rapporto d'aspetto
+
+[SKLANG]
+Lingua
+
+[SKCTRL]
+Comandi
+
+[SK_MODC]
+Configurazione mod
+
+[SK_MODL]
+Config. mod
+
+[SK_MLEL]
+Attiva registrazione
+
+[SK_MLLF]
+Scrittura immediata del registro
+
+[SK_MLLS]
+Dimensione massima registro
+
+[SK_MLRR]
+Aggiorna modifiche
+
+[SK_MLRA]
+Aggiornamento automatico
+
+[SK_MLMM]
+Modifiche
+

@@ -1,6 +1,35 @@
 # Folders
 output/
-project_files/**
 *.pdb
 *.asi
 *.ilk
+# SkyUI development artifacts
+.vs/
+**/Debug/
+**/Release/
+**/x64/
+*.obj
+*.pch
+*.idb
+*.tlog
+*.lastbuildstate
+*.before-*
+*.bak
+*.tmp
+*.log
+output/asi/*.asi
+output/asi/LATEST_BUILD.txt
+# Local build products
+# Historical backup files
+_backup-*/
+BACKUP_*/
+backups/
+**/*.before-*
+**/*.backup-*
+**/*.bak
+# Diagnostic reports
+STAGE3*.txt
+*-audit.txt
+*-diagnostic.txt
+*-trace.txt
+project_files/*.vcxproj.user
