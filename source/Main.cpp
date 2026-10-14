@@ -1,3 +1,4 @@
+// SKYUI_GALLERY_ANY_FILENAME_V4_FIXED
 #ifdef GTA3
 #define GTA3_MENU_MAP
 #ifdef SKYUI_LCS
@@ -8,6 +9,7 @@
 #endif
 #define GAMEPAD_SKIP_INTRO
 #endif
+#include <cstdlib>
 
 #include "plugin.h"
 #include "CKeyGen.h"
@@ -56,7 +58,6 @@
 #elif GTASA
 #include "CAudioEngine.h"
 #include "d3d9.h"
-#include "CFileMgr.h"
 #include "CHud.h"
 #include "CRadar.h"
 #include "CMessages.h"
@@ -78,6 +79,9 @@
 #include "GalleryFiles.h"
 #include "FrontendTextCalls.h"
 #include <filesystem>
+#ifdef GTASA
+#include <cstdio>
+#endif
 
 //#include "SkyUIAPI.h"
 
@@ -120,6 +124,75 @@ public:
 
     static inline plugin::Timer timer = {};
 
+    // SKYUI_INI_HOT_RELOAD_V3
+    // Poll while the frontend processes, but update only draw-time layout.
+    static inline void PollIniHotReload() {
+        static DWORD nextCheck = 0;
+        static FILETIME lastWrite = {};
+        static DWORD lastSize = 0;
+        static bool initialized = false;
+
+        const DWORD now = GetTickCount();
+        if (static_cast<LONG>(now - nextCheck) < 0)
+            return;
+
+        nextCheck = now + 500;
+
+        if (skyMenuOptions.path.empty())
+            return;
+
+        WIN32_FILE_ATTRIBUTE_DATA info = {};
+        if (!GetFileAttributesExA(
+                skyMenuOptions.path.c_str(),
+                GetFileExInfoStandard, &info))
+            return;
+
+        if (!initialized) {
+            lastWrite = info.ftLastWriteTime;
+            lastSize = info.nFileSizeLow;
+            initialized = true;
+            return;
+        }
+
+        if (CompareFileTime(&lastWrite, &info.ftLastWriteTime) == 0 &&
+            lastSize == info.nFileSizeLow)
+            return;
+
+        SkyMenuOptions updated = skyMenuOptions;
+        updated.ReloadLayoutOnly();
+        skyMenuOptions.ApplyLayoutFrom(updated);
+        // SKYUI_CONTROLS_HELPER_HOT_RELOAD_V2
+        // Reload only controls-page helper placement/state on INI modification.
+        // Do not call Load(): it also reloads startup-only gameplay settings.
+        const char* controlsIni = skyMenuOptions.path.c_str();
+        skyMenuOptions.controlsHelperEnabled =
+            GetPrivateProfileIntA("CONTROLS_HELPER", "enabled", 1, controlsIni) != 0;
+        auto reloadControlsFloat = [controlsIni](const char* key, float fallback) -> float {
+            char value[64] = {};
+            GetPrivateProfileStringA("CONTROLS_HELPER", key, "", value,
+                                     sizeof(value), controlsIni);
+            if (!value[0]) return fallback;
+            char* end = nullptr;
+            const float parsed = std::strtof(value, &end);
+            return (end == value) ? fallback : parsed;
+        };
+        skyMenuOptions.controlsHelperLeftOffsetX = reloadControlsFloat("left_offset_x", 0.0f);
+        skyMenuOptions.controlsHelperLeftOffsetY = reloadControlsFloat("left_offset_y", 0.0f);
+        skyMenuOptions.controlsHelperRightOffsetX = reloadControlsFloat("right_offset_x", 0.0f);
+        skyMenuOptions.controlsHelperRightOffsetY = reloadControlsFloat("right_offset_y", 0.0f);
+        skyMenuOptions.controlsHelperRowSpacing = std::clamp(
+            reloadControlsFloat("row_spacing", 17.0f), 5.0f, 60.0f);
+
+        ReloadGalleryDeleteCursorSettings();
+
+        ReloadGalleryTopRowSettings();
+        ReloadGalleryDeleteCursorSettings();
+        lastWrite = info.ftLastWriteTime;
+        lastSize = info.nFileSizeLow;
+    }
+
+
+
 
 #define CONSOLE_MENU_SCALE_X (0.5f)
 #define CONSOLE_MENU_SCALE_Y (1.0f)
@@ -156,13 +229,7 @@ public:
 #ifdef GTASA
     enum {
         MENUPAGE_GALLERY = MENUPAGE_MAIN_MENU,
-        MENUPAGE_GALLERY_DELETE_PHOTO = MENUPAGE_JOYPAD_SETTINGS,
         MENUPAGE_MODLOADER = 44,
-    };
-
-    enum {
-        MENUACTION_DELETEGALLERYPHOTO = 101,
-
     };
 
 #endif
@@ -250,6 +317,78 @@ public:
     static inline std::array<std::string, 10> helpTexts = {};
     static inline bool menuActive = false;
     static inline bool saveMenuActive = false;
+#ifdef GTASA
+    // SKYUI_SAVE_V9_ACTIVE_CONTEXT
+    // On SA save-picker frames the native m_bSaveMenuActive can be false
+    // while the frontend and SkyUI save context are still active.
+    // Do not gate hitboxes, click capture, or Back on that native flag.
+    static inline bool IsSkySavePicker(const CMenuManager* menu) {
+        return menu && saveMenuActive && menu->m_bMenuActive &&
+            menu->m_nCurrentMenuPage == MENUPAGE_CHOOSE_SAVE_SLOT;
+    }
+    // SKYUI_SAVE_TAB_INPUT_V4_STATE
+    // Cache the real text hitboxes while they are drawn, then consume
+    // tab clicks before GTA processes the native save-slot selection.
+    static inline std::array<CRect, NUM_TABS> saveTabHitboxes = {};
+    static inline std::array<bool, NUM_TABS> saveTabHitboxesValid = {};
+    static inline int32_t saveTabPendingNavigation = -1;
+    // SKYUI_SAVE_TAB_INPUT_V5_EARLY_GUARD
+    // -1: no captured mouse press; -2: footer/background press;
+    // nonnegative: a pressed tab which owns the click until release.
+    static inline int32_t saveTabCapturedMouse = -1;
+    static inline bool saveTabInputBlockedFrame = false;
+    static inline bool saveTabDebugPageSeen = false;
+    // SKYUI_SAVE_POINTER_OWNER_V6
+    // Native Save Game must not hit-test a pointer owned by the SkyUI footer.
+    // Save the real frontend cursor across CMenuManager::Process and restore
+    // it in onProcess.after, before our custom tabs are rendered.
+    static inline bool saveTabNativePointerMasked = false;
+    static inline float saveTabMouseX = 0.0f;
+    static inline float saveTabMouseY = 0.0f;
+    static inline float saveTabOldMouseX = 0.0f;
+    static inline float saveTabOldMouseY = 0.0f;
+    static inline float saveTabTempMouseX = 0.0f;
+    static inline float saveTabTempMouseY = 0.0f;
+    static inline bool saveTabShowMouse = false;
+    static inline short saveTabNewLmb = 0;
+    static inline short saveTabOldLmb = 0;
+
+    static inline void TraceSaveTabInput(const char* stage, int32_t tab,
+                                         const CMenuManager* menu) {
+        // Temporary diagnostic for the native Save Game input path.
+        // Written only on page entry, capture, release and navigation.
+        // SKYUI_SAVE_V8_ROBUST_TRACE: file path independent of INI location.
+        // The output is always under the current Windows user's Temp folder.
+        char tempDir[MAX_PATH] = {};
+        const DWORD tempLen = GetTempPathA(MAX_PATH, tempDir);
+        if (tempLen == 0 || tempLen >= MAX_PATH) return;
+        std::string logPath = std::string(tempDir) + "SkyUI_SaveInputTraceV8.log";
+        FILE* f = nullptr;
+        if (fopen_s(&f, logPath.c_str(), "a") != 0 || !f)
+            return;
+        if (!menu) {
+            std::fprintf(f, "tick=%lu event=%s tab=%d ini=%s (ASI constructor)\n",
+                static_cast<unsigned long>(GetTickCount()), stage, tab,
+                skyMenuOptions.path.c_str());
+            std::fclose(f);
+            return;
+        }
+        std::fprintf(f,
+            "tick=%lu event=%s tab=%d page=%d skySave=%d nativeSave=%d "
+            "mouse=(%.1f,%.1f) selected=%d hover=%d frontend=%d shut=%d start=%d\n",
+            static_cast<unsigned long>(GetTickCount()), stage, tab,
+            static_cast<int>(menu->m_nCurrentMenuPage),
+            saveMenuActive ? 1 : 0, menu->m_bSaveMenuActive ? 1 : 0,
+            static_cast<double>(menu->m_nMousePosX),
+            static_cast<double>(menu->m_nMousePosY),
+            static_cast<int>(menu->m_nCurrentMenuEntry),
+            static_cast<int>(menu->m_nHoverOption),
+            menu->m_bMenuActive ? 1 : 0,
+            menu->m_bShutDownFrontEndRequested ? 1 : 0,
+            menu->m_bStartUpFrontEndRequested ? 1 : 0);
+        std::fclose(f);
+    }
+#endif
     static inline bool justEnteredTab = false;
     static inline uint32_t currentEntryOnLoopHackyHacky = 0;
 #ifdef GTAVC
@@ -495,7 +634,7 @@ static inline bool modLoaderTabHitboxesValid = false;
 
 #ifdef GTASA
     struct tGalleryPhoto {
-        int32_t id;
+        std::filesystem::path path;
         RwTexture* texture;
         bool attempted;
     };
@@ -504,6 +643,16 @@ static inline bool modLoaderTabHitboxesValid = false;
     static inline int32_t numGalleryPhotos = 0;
     static inline std::vector<tGalleryPhoto> galleryPhotos;
     static inline int32_t currentGalleryPhoto = 0;
+
+// SKYUI_GALLERY_V3
+// false = 3x2 thumbnail browser
+// true  = full-size selected photograph
+static inline bool galleryFullView = false;
+    // SKYUI_GALLERY_DELETE_CONFIRM_V1: modal remains on the Gallery page.
+    static inline bool galleryDeleteConfirmActive = false;
+    static inline bool galleryDeleteChoiceYes = false;
+    static inline bool galleryConsumeNativeInputFrame = false;
+    static inline std::filesystem::path galleryDeleteTargetPath;
     static inline int32_t galleryDeleteTimer = 0;
 #endif
 
@@ -527,6 +676,7 @@ static inline bool modLoaderTabHitboxesValid = false;
         PCBTN_UP,
         PCBTN_DOWN,
         PCBTN_SPACE,
+        PCBTN_F5, // SKYUI_GALLERY_HELPER_V34
         NUM_PC_BTNS
     };
 
@@ -544,13 +694,91 @@ static inline bool modLoaderTabHitboxesValid = false;
         "39",
         "38",
         "40",
-        "32"
+        "32",
+        "116" // F5
     };
 
     // SkyUI frontend helper texture from models\fronten_SkyUI.txd.
     static inline bool skyFrontendTxdAvailable = false;
     static inline int32_t skyFrontendTxdSlot = -1;
     static inline CSprite2d skyPs3SelectSprite = {};
+    // SKYUI_GALLERY_NATIVE_DELETE_PAGE_V3: models\fronten1.txd / arrow
+    static inline CSprite2d skyGalleryArrowSprite = {};
+    static inline int32_t skyGalleryArrowTxdSlot = -1;
+    static inline bool skyGalleryArrowReferenced = false;
+    static inline bool skyGalleryArrowAvailable = false;
+
+    // SKYUI_GALLERY_MODAL_LAYOUT_V54 â€” live [GALLERY_DELETE] cursor settings.
+    // Coordinates are relative to the active NO/YES line, in SkyUI's scaled units.
+    static inline float galleryDeleteCursorOffsetX = 0.0f;
+    static inline float galleryDeleteCursorOffsetY = 0.0f;
+    static inline float galleryDeleteCursorWidth = 22.0f;
+    static inline float galleryDeleteCursorHeight = 36.0f;
+
+    static inline void ReloadGalleryDeleteCursorSettings() {
+        if (skyMenuOptions.path.empty()) return;
+        const char* ini = skyMenuOptions.path.c_str();
+        auto read = [ini](const char* key, float fallback,
+                          float minimum, float maximum) -> float {
+            char value[64] = {};
+            GetPrivateProfileStringA("GALLERY_DELETE", key, "", value,
+                                     sizeof(value), ini);
+            if (!value[0]) return fallback;
+            char* end = nullptr;
+            const float parsed = std::strtof(value, &end);
+            if (end == value || *end != '\0' ||
+                !(parsed >= minimum && parsed <= maximum))
+                return fallback;
+            return parsed;
+        };
+        galleryDeleteCursorOffsetX = read("cursor_offset_x", 0.0f, -200.0f, 200.0f);
+        galleryDeleteCursorOffsetY = read("cursor_offset_y", 0.0f, -120.0f, 120.0f);
+        galleryDeleteCursorWidth   = read("cursor_width", 22.0f, 8.0f, 80.0f);
+        galleryDeleteCursorHeight  = read("cursor_height", 36.0f, 12.0f, 100.0f);
+    }
+
+    // SKYUI_GALLERY_V58_TOP_ROW_CONFIG
+    // Independent status and save-helper offsets; shared text appearance.
+    static inline float galleryTopStatusX = -200.0f;
+    static inline float galleryTopStatusY = 0.0f;
+    static inline float galleryTopSaveX = 0.0f;
+    static inline float galleryTopSaveY = 0.0f;
+    static inline float galleryTopTextScaleX = 0.30f;
+    static inline float galleryTopTextScaleY = 0.70f;
+    static inline int galleryTopTextR = 225;
+    static inline int galleryTopTextG = 225;
+    static inline int galleryTopTextB = 225;
+
+    static inline void ReloadGalleryTopRowSettings() {
+        if (skyMenuOptions.path.empty()) return;
+        const char* ini = skyMenuOptions.path.c_str();
+        auto readFloat = [ini](const char* key, float fallback,
+                               float minVal, float maxVal) -> float {
+            char value[64] = {};
+            GetPrivateProfileStringA("GALLERY_TOP_ROW", key, "", value,
+                                     sizeof(value), ini);
+            if (!value[0]) return fallback;
+            char* end = nullptr;
+            const float n = std::strtof(value, &end);
+            if (end == value || *end != '\0' || !(n >= minVal && n <= maxVal))
+                return fallback;
+            return n;
+        };
+        auto readRgb = [ini](const char* key) -> int {
+            return std::clamp(
+                static_cast<int>(GetPrivateProfileIntA(
+                    "GALLERY_TOP_ROW", key, 225, ini)), 0, 255);
+        };
+        galleryTopStatusX = readFloat("status_offset_x", -200.0f, -1000.0f, 1000.0f);
+        galleryTopStatusY = readFloat("status_offset_y", 0.0f, -500.0f, 500.0f);
+        galleryTopSaveX = readFloat("save_offset_x", 0.0f, -1000.0f, 1000.0f);
+        galleryTopSaveY = readFloat("save_offset_y", 0.0f, -500.0f, 500.0f);
+        galleryTopTextScaleX = readFloat("text_scale_x", 0.30f, 0.05f, 2.0f);
+        galleryTopTextScaleY = readFloat("text_scale_y", 0.70f, 0.05f, 2.0f);
+        galleryTopTextR = readRgb("text_color_r");
+        galleryTopTextG = readRgb("text_color_g");
+        galleryTopTextB = readRgb("text_color_b");
+    }
 
     static inline bool pcbtnsAvailable = false;
     static inline int32_t pcbtnsTxdSlot = -1;
@@ -737,7 +965,8 @@ static inline bool modLoaderTabHitboxesValid = false;
 
     static inline void UpdateMouse(CMenuManager* _this) {
         if (!_this->m_bShowMouse
-            && (_this->m_nMouseOldPosX != _this->m_nMousePosX || _this->m_nMouseOldPosY != _this->m_nMousePosY)) {
+            && (_this->m_nMouseTempPosX != _this->m_nMousePosX ||
+                _this->m_nMouseTempPosY != _this->m_nMousePosY)) {
             _this->m_bShowMouse = true;
         }
 
@@ -1140,6 +1369,14 @@ static inline bool modLoaderTabHitboxesValid = false;
     }
 
     static inline void EscTab(CMenuManager* _this, bool playSound = true) {
+        // SKYUI_GALLERY_V3
+        // Back from full photograph returns to the thumbnail grid.
+        if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            currentInput == INPUT_STANDARD &&
+            galleryFullView) {
+            galleryFullView = false;
+            return;
+        }
 #ifdef GTASA
         if (AudioEngine.IsRadioRetuneInProgress())
             return;
@@ -1718,6 +1955,9 @@ const int count = static_cast<int>(settings.options.size());
     static inline const plugin::char_t* GetGtaHelperText(
         const std::string& key
     ) {
+        // Private gallery prompts have no native controller-glyph tokens.
+        if (key == "SK_GDEL") return "DELETE";
+        if (key == "SK_GUD") return "MOVE";
         const char* gxtKey = key.c_str();
 
         if (key == "FEDS_SE") {
@@ -1972,6 +2212,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         }
 
         if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            !galleryDeleteConfirmActive &&
             ((CPad::NewKeyState.FKeys[4] && !CPad::OldKeyState.FKeys[4]) ||
              (HasPadInHands() && CPad::GetPad(0)->NewState.ButtonSquare && !CPad::GetPad(0)->OldState.ButtonSquare))) {
             _this->m_bPrefsSavePhotos = !_this->m_bPrefsSavePhotos;
@@ -2156,18 +2397,27 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             break;
         case MENUPAGE_GALLERY:
             if (currentInput == INPUT_STANDARD) {
-                SetHelpText(0, "FE_HLPM");
-                SetHelpText(4, "FE_HLPF");
-
-                if (numGalleryPhotos <= 1)
-                    SetHelpText(4, std::string());
-
+                // SKYUI_GALLERY_DELETE_CONFIRM_V1
+                SetHelpText(0, "FE_HLPH");  // SELECT: Enter / A / Cross
+                SetHelpText(1, "FE_HLPE");  // BACK: Esc / controller-layout-aware
+                if (galleryDeleteConfirmActive) {
+                    SetHelpText(2, std::string());
+                    SetHelpText(4, "SK_GUD"); // Up / Down chooses NO or YES
+                    SetHelpText(5, std::string());
+                }
+                else {
+                    SetHelpText(2, "SK_GDEL"); // DEL / Back-View
+                    SetHelpText(4, numGalleryPhotos > 1
+                        ? "FE_HLPF" : std::string());
+                    SetHelpText(5,
+                        skyMenuOptions.galleryHelperEnabled &&
+                        (!skyMenuOptions.tileGallery || galleryFullView)
+                            ? "FE_HLPW" : std::string());
+                }
                 ProcessGallery(_this);
             }
-            else {
-                if (numGalleryPhotos <= 0)
-                    SetHelpText(0, std::string());
-
+            else if (numGalleryPhotos <= 0) {
+                SetHelpText(0, std::string());
             }
             break;
         }
@@ -2423,12 +2673,6 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 }
                 return 1;
 
-            case MENUACTION_DELETEGALLERYPHOTO:
-                if (enter) {
-                    ProcessGalleryDeletePic(_this);
-                    _this->SwitchToNewScreen(MENUPAGE_GALLERY);
-                }
-                return 1;
 #endif
             case MENUACTION_CONTROLLER_CONFIG:
                 if (!SkyControllerSystemAvailable()) return 1;
@@ -2734,13 +2978,72 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 #endif
             CFont::SetOrientation(ALIGN_LEFT);
             CFont::SetWrapx(SCREEN_WIDTH);
-            CFont::SetDropShadowPosition(2);
+            CFont::SetEdge(0); // SKYUI_V23_HEADER_EDGE_DISABLED
+            CFont::SetDropShadowPosition(0);
             CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
+            // SKYUI_GALLERY_HEADER_MOVE_GAP_V55: keep the normal Gallery page title color.
             CFont::SetColor(CRGBA(172, 203, 241, GetAlpha()));
             CFont::SetFontStyle(FONT_GOTHIC);
             // Keep Gothic header proportions stable on ultrawide displays.
-            CFont::SetScale(ScaleY(1.30f), ScaleY(2.30f));
-            CFont::PrintString(ScaleX(40.0f), ScaleY(30.0f), textLoader.Get(aScreens[_this->m_nCurrentMenuPage].m_ScreenName));
+            CFont::SetScale(ScaleY(skyMenuOptions.headerLayout.scaleX),
+                            ScaleY(skyMenuOptions.headerLayout.scaleY));
+            const float headerX = ScaleX(skyMenuOptions.headerLayout.positionX);
+            const float headerY = ScaleY(skyMenuOptions.headerLayout.positionY);
+            // SKYUI_GALLERY_V57_HEADER: only the redefine page gets its own heading.
+            // Gallery stays Gallery; Delete Photo remains inside its confirmation.
+            const plugin::char_t* headerText =
+                _this->m_nCurrentMenuPage == MENUPAGE_REDEFINE_CONTROLS
+                    ? "Redefine Controls"
+                    : textLoader.Get(aScreens[_this->m_nCurrentMenuPage].m_ScreenName);
+
+            // SKYUI_V25_HEADER_RENDER
+            const auto& cfg = skyMenuOptions.headerLayout;
+            const float thickness = cfg.outlineThickness;
+            const float spacing = ScaleX(cfg.letterSpacing);
+
+            auto printHeader = [&](float x, float y) {
+                if (spacing == 0.0f && cfg.wordSpacing == 1.0f) {
+                    CFont::PrintString(x, y, headerText);
+                    return;
+                }
+
+                // Match SkyUI's existing per-character tracking technique.
+                for (const unsigned char* p =
+                         reinterpret_cast<const unsigned char*>(headerText);
+                     *p; ++p) {
+                    // SKYUI_GOTHIC_WORD_SPACING_V1
+                // Advance explicitly for spaces in Gothic header tracking.
+                if (*p == 0x20) {
+                    x += ScaleY(12.0f * cfg.wordSpacing);
+                    if (p[1] != 0)
+                        x += ScaleX(cfg.letterSpacing);
+                    continue;
+                }
+
+                plugin::char_t glyph[2] = {
+                        static_cast<plugin::char_t>(*p), 0
+                    };
+
+                    CFont::PrintString(x, y, glyph);
+                    x += CFont::GetStringWidth(glyph, false);
+
+                    if (p[1] != 0)
+                        x += spacing;
+                }
+            };
+
+            if (!_this->m_bGameNotLoaded &&
+                cfg.outlineEnabled && thickness > 0.0f) {
+                CFont::SetColor(CRGBA(0, 0, 0, GetAlpha()));
+
+                printHeader(headerX - thickness, headerY);
+                printHeader(headerX + thickness, headerY);
+                printHeader(headerX, headerY - thickness);
+                printHeader(headerX, headerY + thickness);
+            }
+
+            CFont::SetColor(CRGBA(172, 203, 241, GetAlpha()));
+            printHeader(headerX, headerY);
         }
 #endif
     }
@@ -2749,26 +3052,70 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         // Global size for every custom SkyUI helper-button sprite.
     static constexpr float SKY_HELPER_SPRITE_SIZE = 16.4f;
 static constexpr float SKY_HELPER_SPRITE_GAP = 2.0f;
-static constexpr float SKY_HELPER_TEXT_GAP = 4.0f;
+static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGNMENT_V1;
     static inline void DrawSkyHelperSprite(
         CSprite2d& sprite,
         float x,
         float y,
-        float size
+        float width,
+        float height,
+        const SkyMenuOptions::HelperPromptLayout& layout
     ) {
+        // SKYUI_CONFIGURABLE_LAYOUT_V1: preserve +2 real px X baseline.
         sprite.Draw(
-            x,
-            y,
-            size,
-            size,
+            x + 2.0f + ScaleX(layout.spriteOffsetX),
+            y + ScaleY(layout.spriteOffsetY),
+            width,
+            height,
             CRGBA(255, 255, 255, GetAlpha(255)));
     }
-static inline bool DrawPcHelpPrompt(
+#ifdef GTASA
+    // SKYUI_DYNAMIC_NAV_HELPER_V1
+    // Use vertical-only navigation for entered menu pages.
+    static inline bool UseVerticalMoveHelper() {
+        if (currentInput != INPUT_STANDARD)
+            return false;
+
+        switch (FrontEndMenuManager.m_nCurrentMenuPage) {
+            case MENUPAGE_NEW_GAME:
+            case MENUPAGE_EXIT: // Quit Game confirmation
+            case MENUPAGE_BRIEFS:
+            case MENUPAGE_CHOOSE_LOAD_SLOT:
+            case MENUPAGE_CHOOSE_DELETE_SLOT:
+            case MENUPAGE_CHOOSE_SAVE_SLOT:
+            case MENUPAGE_CONTROLLER_PC:
+
+            case MENUPAGE_REDEFINE_CONTROLS:
+            case MENUPAGE_KEYBOARD_CONTROLS:
+                return true;
+
+            default:
+                return false;
+        }
+    }
+#endif
+    static inline bool DrawPcHelpPrompt(
         const std::string& key,
         float anchorX,
         float y,
         bool orientRight
     ) {
+        // SKYUI_GALLERY_TOP_SAVE_PROMPT_V1
+        // Move only FE_HLPW; leave all other helper prompts unchanged.
+        if (key == "FE_HLPW" &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            currentInput == INPUT_STANDARD &&
+            (!skyMenuOptions.tileGallery || galleryFullView)) {
+
+            anchorX = std::max(
+                ScaleX(20.0f),
+                SCREEN_WIDTH * 0.5f - ScaleX(262.0f));
+
+            // V5.8: position the entire save-photo glyph + label together.
+            anchorX += ScaleX(galleryTopSaveX);
+            y = ScaleY(100.0f + galleryTopSaveY);
+            orientRight = false;
+        }
         if (!pcbtnsAvailable || ShowControllerPrompts())
             return false;
 
@@ -2787,6 +3134,8 @@ static inline bool DrawPcHelpPrompt(
         static const int32_t modLoaderSprites[] = {
             PCBTN_F1
         };
+        static const int32_t gallerySaveSprites[] = { PCBTN_F5 };
+        static const int32_t galleryDeleteKey[] = { PCBTN_DELETE };
 
         static const int32_t deleteSprites[] = {
             PCBTN_ENTER, PCBTN_DELETE
@@ -2796,7 +3145,12 @@ static inline bool DrawPcHelpPrompt(
             PCBTN_LEFT, PCBTN_RIGHT
         };
 
-        static const int32_t moveSprites[] = { PCBTN_LEFT, PCBTN_UP, PCBTN_RIGHT, PCBTN_DOWN };
+        static const int32_t moveSprites[] = {
+            PCBTN_LEFT, PCBTN_UP, PCBTN_RIGHT, PCBTN_DOWN
+        };
+        static const int32_t verticalMoveSprites[] = {
+            PCBTN_UP, PCBTN_DOWN
+        };
 
         static const int32_t zoomSprites[] = {
             PCBTN_MOUSE_WHEEL
@@ -2822,7 +3176,6 @@ static inline bool DrawPcHelpPrompt(
         }
         else if (
             key == "FE_HLPE" ||
-            key == "FE_HLPW" ||
             key == "FEDSBAC" ||
             key == "FEDS_BA" ||
             key == "FE_HLPS" ||
@@ -2831,6 +3184,32 @@ static inline bool DrawPcHelpPrompt(
             sprites = backSprites;
             spriteCount = 1;
             label = GetGtaHelperText(key);
+        }
+        else if (key == "FE_HLPW") {
+            sprites = gallerySaveSprites;
+            spriteCount = 1;
+            label = FrontEndMenuManager.m_bPrefsSavePhotos
+                ? "SAVE CAMERA PHOTOS ON"
+                : "SAVE CAMERA PHOTOS OFF";
+        }
+        else if (key == "FE_HLPF" &&
+                 currentInput == INPUT_STANDARD &&
+                 FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+                 numGalleryPhotos > 1) {
+            // SKYUI_GALLERY_NAV_V31
+            sprites = (!skyMenuOptions.tileGallery || galleryFullView) ? horizontalSprites : moveSprites;
+            spriteCount = (!skyMenuOptions.tileGallery || galleryFullView) ? 2 : 4;
+            label = "MOVE";
+        }
+        else if (key == "SK_GDEL") {
+            sprites = galleryDeleteKey;
+            spriteCount = 1;
+            label = "DELETE";
+        }
+        else if (key == "SK_GUD") {
+            sprites = verticalMoveSprites;
+            spriteCount = 2;
+            label = "MOVE";
         }
         else if (key == "SK_MODL") {
             sprites = modLoaderSprites;
@@ -2846,7 +3225,9 @@ static inline bool DrawPcHelpPrompt(
         ) {
             // PC mode owns this helper.
             // Never fall through to GTA/GInput here.
-            sprites = moveSprites; spriteCount = 4;
+            const bool verticalOnly = UseVerticalMoveHelper();
+            sprites = verticalOnly ? verticalMoveSprites : moveSprites;
+            spriteCount = verticalOnly ? 2 : 4;
             label = GetGtaHelperText(key);
         }
         else if (key == "FE_HLPA") {
@@ -2887,22 +3268,48 @@ static inline bool DrawPcHelpPrompt(
             return false;
         }
 
-        const float iconSize = ScaleY(SKY_HELPER_SPRITE_SIZE);
-        const float iconGap  = ScaleX(SKY_HELPER_SPRITE_GAP);
-        const float textGap =
-            ScaleX(SKY_HELPER_TEXT_GAP) +
-            (key == "SK_MODL" ? ScaleX(5.0f) : 0.0f);
+        const auto& layout =
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP
+                ? skyMenuOptions.bigMapHelperLayout
+                : skyMenuOptions.PromptLayout(key == "SK_MODL");
+        const float iconWidth = ScaleY(SKY_HELPER_SPRITE_SIZE) * layout.spriteScaleX;
+        const float iconHeight = ScaleY(SKY_HELPER_SPRITE_SIZE) * layout.spriteScaleY;
+        // SKYUI_MAP_SCROLL_GAPS_V591: only the Map SCROLL helper gets extra spacing.
+        // The helper's totalWidth already accounts for both updated gaps.
+        const bool mapScrollHelp =
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
+            (key == "FE_HLPO" || key == "FE_HLPF");
+        const float iconGap = ScaleX(layout.spriteGap +
+            (mapScrollHelp ? 2.0f : 0.0f));
+        // SKYUI_GALLERY_MOVE_TEXT_GAP_V55: visual gap between navigation icons and MOVE.
+        const bool galleryMoveHelp =
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            (key == "FE_HLPF" || key == "SK_GUD" ||
+             key == "SK_GDEL" ||
+             key == "FE_HLPG" || key == "FE_HLPI");
+        const float textGap = (mapScrollHelp ? ScaleX(5.0f) : 0.0f) + ScaleX(layout.spriteTextGap +
+            ((galleryMoveHelp || (key == "FE_HLPW" && FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY)) ? 5.0f : 0.0f));
 
         CFont::SetScaleForCurrentlanguage(
-            ScaleX(0.35f * skyMenuOptions.helpScale),
-            ScaleY(0.95f * skyMenuOptions.helpScale));
+            ScaleX(layout.textScaleX * skyMenuOptions.helpScale),
+            ScaleY(layout.textScaleY * skyMenuOptions.helpScale));
+        const bool galleryTopSaveLabel =
+            key == "FE_HLPW" &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY;
+        if (galleryTopSaveLabel) {
+            CFont::SetFontStyle(FONT_MENU);
+            CFont::SetScaleForCurrentlanguage(
+                ScaleX(galleryTopTextScaleX), ScaleY(galleryTopTextScaleY));
+        }
 
 
-        CFont::SetColor(CRGBA(150, 150, 150, GetAlpha(255)));
+        CFont::SetColor(galleryTopSaveLabel
+            ? CRGBA(galleryTopTextR, galleryTopTextG, galleryTopTextB, GetAlpha(255))
+            : CRGBA(150, 150, 150, GetAlpha(255)));
 const float labelWidth = CFont::GetStringWidth(label, true);
 
         const float iconsWidth =
-            (iconSize * spriteCount) +
+            (iconWidth * spriteCount) +
             (iconGap * (spriteCount > 0 ? spriteCount - 1 : 0));
 
         const float totalWidth =
@@ -2912,19 +3319,27 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             ? anchorX - totalWidth
             : anchorX;
 
-        const float iconY = y + ScaleY(1.0f);
+        const float iconY = y + ScaleY(1.5f);
 
         for (int32_t n = 0; n < spriteCount; ++n) {
-            DrawSkyHelperSprite(pcbtnsSprites[sprites[n]], drawX, iconY, iconSize);
+            DrawSkyHelperSprite(pcbtnsSprites[sprites[n]], drawX, iconY, iconWidth, iconHeight, layout);
 
-            drawX += iconSize;
+            drawX += iconWidth;
 
             if (n + 1 < spriteCount)
                 drawX += iconGap;
         }
 
         drawX += textGap;
+        // SKYUI_GALLERY_V581_SAVE_LABEL: no outline/shadow on save-photo text.
+        if (galleryTopSaveLabel) {
+            CFont::SetEdge(0);
+            CFont::SetDropShadowPosition(0);
+        }
         CFont::PrintString(drawX, y, label);
+        if (galleryTopSaveLabel) {
+            CFont::SetDropShadowPosition(1); // restore help-text shadow for other rows
+        }
 
         return true;
     }
@@ -2981,6 +3396,8 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         key == "FE_HLPT" ||   // Blip menu
         key == "FE_HLPF" ||   // Gallery scroll
         key == "FE_HLPM" ||   // Delete
+        key == "SK_GDEL" ||   // Gallery dedicated delete
+        key == "SK_GUD" ||    // Gallery confirmation Up/Down
 
         key == "FE_HLPW" ||   // Save photo
         key == "SK_MODL";     // ModLoader helper
@@ -2992,6 +3409,22 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         float y,
         bool orientRight
     ) {
+        // SKYUI_GALLERY_TOP_SAVE_PROMPT_V1
+        // Move only FE_HLPW; leave all other helper prompts unchanged.
+        if (key == "FE_HLPW" &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            currentInput == INPUT_STANDARD &&
+            (!skyMenuOptions.tileGallery || galleryFullView)) {
+
+            anchorX = std::max(
+                ScaleX(20.0f),
+                SCREEN_WIDTH * 0.5f - ScaleX(262.0f));
+
+            // V5.8: position the entire save-photo glyph + label together.
+            anchorX += ScaleX(galleryTopSaveX);
+            y = ScaleY(100.0f + galleryTopSaveY);
+            orientRight = false;
+        }
         /*
          * SKYUI CONTROLLER HELPER RENDERER
          *
@@ -3029,7 +3462,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
                 ? ps3btnsAvailable
                 : x360btnsAvailable;
 
-        if (!available)
+        if (!available && key != "SK_GDEL")
             return false;
 
         const int32_t layout = GetLiveControllerLayout();
@@ -3040,10 +3473,10 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         CSprite2d* standaloneHelperSprite = nullptr;
 
         static const int32_t moveSprites[] = {
-            CTRBTN_UP,
-            CTRBTN_DOWN,
-            CTRBTN_LEFT,
-            CTRBTN_RIGHT
+            CTRBTN_UP, CTRBTN_DOWN, CTRBTN_LEFT, CTRBTN_RIGHT
+        };
+        static const int32_t verticalMoveSprites[] = {
+            CTRBTN_UP, CTRBTN_DOWN
         };
 
         static const int32_t horizontalSprites[] = {
@@ -3051,9 +3484,9 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             CTRBTN_RIGHT
         };
 
+                // SKYUI_MAP_SCROLL_FOUR_ARROWS_V59: separate left/up/down/right map scroll glyphs.
         static const int32_t scrollSprites[] = {
-            CTRBTN_DLR,
-            CTRBTN_DUD
+            CTRBTN_LEFT, CTRBTN_UP, CTRBTN_DOWN, CTRBTN_RIGHT
         };
 
         static const int32_t zoomSprites[] = {
@@ -3119,23 +3552,48 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             key == "FE_HLPI" ||
             key == "FEDS_AM"
         ) {
-            helperSprites = moveSprites;
-            spriteCount = 4;
+            const bool verticalOnly = UseVerticalMoveHelper();
+            helperSprites = verticalOnly ? verticalMoveSprites : moveSprites;
+            spriteCount = verticalOnly ? 2 : 4;
             label = GetGtaHelperText(key);
         }
 
         /*
          * SCROLL
          */
+        else if (key == "SK_GDEL") {
+            if (!skyFrontendTxdAvailable)
+                return false;
+            standaloneHelperSprite = &skyPs3SelectSprite; // x360_back
+            spriteCount = 1;
+            label = "DELETE";
+        }
+        else if (key == "SK_GUD") {
+            helperSprites = verticalMoveSprites;
+            spriteCount = 2;
+            label = "MOVE";
+        }
         else if (key == "FE_HLPO") {
             helperSprites = scrollSprites;
-            spriteCount = 2;
+            spriteCount = 4;
             label = GetGtaHelperText(key);
         }
         else if (key == "FE_HLPF") {
-            helperSprites = scrollSprites;
-            spriteCount = 2;
-            label = GetGtaHelperText(key);
+            // SKYUI_GALLERY_NAV_V31
+            const bool galleryBrowse =
+                currentInput == INPUT_STANDARD &&
+                FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+                numGalleryPhotos > 1;
+
+            helperSprites = galleryBrowse
+                ? ((!skyMenuOptions.tileGallery || galleryFullView) ? horizontalSprites : moveSprites)
+                : scrollSprites;
+
+            spriteCount = galleryBrowse
+                ? ((!skyMenuOptions.tileGallery || galleryFullView) ? 2 : 4)
+                : 4;
+
+            label = galleryBrowse ? "MOVE" : GetGtaHelperText(key);
         }
 
         /*
@@ -3183,7 +3641,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         else if (key == "FE_HLPW") {
             helperSprites = savePhotoSprites;
             spriteCount = 1;
-            label = GetGtaHelperText(key);
+            label = FrontEndMenuManager.m_bPrefsSavePhotos ? "SAVE CAMERA PHOTOS ON" : "SAVE CAMERA PHOTOS OFF";
         }
 
         /*
@@ -3280,25 +3738,45 @@ const float labelWidth = CFont::GetStringWidth(label, true);
 
         label = skyCleanHelperLabel.c_str();
 
-        const float iconSize =
-            ScaleY(SKY_HELPER_SPRITE_SIZE);
-
-        const float iconGap =
-            ScaleX(SKY_HELPER_SPRITE_GAP);
-
-        const float textGap =
-            ScaleX(SKY_HELPER_TEXT_GAP) +
-            (key == "SK_MODL" ? ScaleX(5.0f) : 0.0f);
+        const auto& promptLayout =
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP
+                ? skyMenuOptions.bigMapHelperLayout
+                : skyMenuOptions.PromptLayout(key == "SK_MODL");
+        const float iconWidth = ScaleY(SKY_HELPER_SPRITE_SIZE) * promptLayout.spriteScaleX;
+        const float iconHeight = ScaleY(SKY_HELPER_SPRITE_SIZE) * promptLayout.spriteScaleY;
+        // SKYUI_MAP_SCROLL_GAPS_V591: only the Map SCROLL helper gets extra spacing.
+        // The helper's totalWidth already accounts for both updated gaps.
+        const bool mapScrollHelp =
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
+            (key == "FE_HLPO" || key == "FE_HLPF");
+        const float iconGap = ScaleX(promptLayout.spriteGap +
+            (mapScrollHelp ? 2.0f : 0.0f));
+        // Match the PC MOVE helper gap for both Xbox and PlayStation layouts.
+        const bool galleryMoveHelp =
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            (key == "FE_HLPF" || key == "SK_GUD" ||
+             key == "SK_GDEL" ||
+             key == "FE_HLPG" || key == "FE_HLPI");
+        const float textGap = (mapScrollHelp ? ScaleX(5.0f) : 0.0f) + ScaleX(promptLayout.spriteTextGap +
+            ((galleryMoveHelp || (key == "FE_HLPW" && FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY)) ? 5.0f : 0.0f));
 
         CFont::SetScaleForCurrentlanguage(
-            ScaleX(0.35f * skyMenuOptions.helpScale),
-            ScaleY(0.95f * skyMenuOptions.helpScale));
+            ScaleX(promptLayout.textScaleX * skyMenuOptions.helpScale),
+            ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
+        const bool galleryTopSaveLabel =
+            key == "FE_HLPW" &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY;
+        if (galleryTopSaveLabel) {
+            CFont::SetFontStyle(FONT_MENU);
+            CFont::SetScaleForCurrentlanguage(
+                ScaleX(galleryTopTextScaleX), ScaleY(galleryTopTextScaleY));
+        }
 
         const float labelWidth =
             CFont::GetStringWidth(label, true);
 
         const float iconsWidth =
-            iconSize * static_cast<float>(spriteCount) +
+            iconWidth * static_cast<float>(spriteCount) +
             iconGap * static_cast<float>(spriteCount - 1);
 
         const float totalWidth =
@@ -3311,8 +3789,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
                 ? anchorX - totalWidth
                 : anchorX;
 
-        const float iconY =
-            y + ScaleY(1.0f);
+        const float iconY = y + ScaleY(1.5f);
 
         for (int32_t i = 0; i < spriteCount; ++i) {
             if (standaloneHelperSprite) {
@@ -3320,7 +3797,9 @@ const float labelWidth = CFont::GetStringWidth(label, true);
                     *standaloneHelperSprite,
                     drawX,
                     iconY,
-                    iconSize);
+                    iconWidth,
+                    iconHeight,
+                    promptLayout);
             }
             else {
                 const int32_t sprite = helperSprites[i];
@@ -3336,10 +3815,12 @@ const float labelWidth = CFont::GetStringWidth(label, true);
                     sprites[sprite],
                     drawX,
                     iconY,
-                    iconSize);
+                    iconWidth,
+                    iconHeight,
+                    promptLayout);
             }
 
-            drawX += iconSize;
+            drawX += iconWidth;
 
             if (i + 1 < spriteCount)
                 drawX += iconGap;
@@ -3347,13 +3828,22 @@ const float labelWidth = CFont::GetStringWidth(label, true);
 
         drawX += textGap;
 
-        CFont::SetColor(
-            CRGBA(150, 150, 150, GetAlpha(255)));
+        CFont::SetColor(galleryTopSaveLabel
+            ? CRGBA(galleryTopTextR, galleryTopTextG, galleryTopTextB, GetAlpha(255))
+            : CRGBA(150, 150, 150, GetAlpha(255)));
 
+        // SKYUI_GALLERY_V581_SAVE_LABEL: no outline/shadow on save-photo text.
+        if (galleryTopSaveLabel) {
+            CFont::SetEdge(0);
+            CFont::SetDropShadowPosition(0);
+        }
         CFont::PrintString(
             drawX,
             y,
             label);
+        if (galleryTopSaveLabel) {
+            CFont::SetDropShadowPosition(1); // restore help-text shadow for other rows
+        }
 
         return true;
     }
@@ -3432,7 +3922,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
         // PS2 reference: help flanks the centered tabs, rather than sitting below them.
         float startx = ScaleX(32.0f);
         float starty = ScaleY(410.0f);
-        spacing = 18.0f;
+        spacing = skyMenuOptions.helperRowSpacing;
 #endif
         float x = startx;
         float y = starty;
@@ -3453,8 +3943,19 @@ static inline void DrawHelpText(CMenuManager* _this) {
         for (auto& it : helpTexts) {
 #ifdef GTASA
             if (i >= 6) break;
+
+            // SKYUI_MODCONFIG_TRANSITION_FIX_V2
+            // MOD CONFIG belongs exclusively to the GAME tab.
+            // Prevent stale help text from rendering during tab exits.
+            if (it == "SK_MODL" &&
+                (currentTab != TAB_SAV ||
+                 _this->m_nCurrentMenuPage != MENUPAGE_NEW_GAME)) {
+                ++i;
+                continue;
+            }
             // SKYUI_MAP_HELPER_3_COLUMN_LAYOUT
-            if (_this->m_nCurrentMenuPage == MENUPAGE_MAP) {
+            if (_this->m_nCurrentMenuPage == MENUPAGE_MAP &&
+                currentInput == INPUT_STANDARD) {
                 // Original SkyUI 1.3 grouping:
                 // Left:   Legend / Back
                 // Center: Zoom / Target
@@ -3465,24 +3966,46 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
                 const int column = mapColumns[i];
 
-                const float leftX = ScaleX(32.0f);
-                const float centerX = SCREEN_WIDTH * 0.41f; // Center map helper group visually
-                const float rightX = SCREEN_WIDTH - ScaleX(32.0f);
+                // SKYUI_BIG_MAP_HELPER_CONFIG_V1
+                const float leftX = ScaleX(skyMenuOptions.bigMapLeftX);
+                const float centerX = ScaleX(skyMenuOptions.bigMapMiddleX);
+                const float rightX =
+                    SCREEN_WIDTH - ScaleX(skyMenuOptions.bigMapRightMargin);
 
                 orientRight = column == 2;
 
                 x = column == 0 ? leftX :
                     column == 1 ? centerX : rightX;
 
-                y = starty + ScaleY(spacing * mapRows[i]);
+                const float columnOffsetX =
+                    column == 0 ? skyMenuOptions.bigMapLeftOffsetX :
+                    column == 1 ? skyMenuOptions.bigMapMiddleOffsetX :
+                                  skyMenuOptions.bigMapRightOffsetX;
+
+                const float columnOffsetY =
+                    column == 0 ? skyMenuOptions.bigMapLeftOffsetY :
+                    column == 1 ? skyMenuOptions.bigMapMiddleOffsetY :
+                                  skyMenuOptions.bigMapRightOffsetY;
+
+                x += ScaleX(columnOffsetX);
+
+                y = ScaleY(
+                    skyMenuOptions.bigMapStartY +
+                    skyMenuOptions.bigMapRowSpacing * mapRows[i] +
+                    columnOffsetY
+                );
             }
             else {
                 // Preserve original layout on every other page.
                 static constexpr int helpRows[] = {0, 1, 2, 2, 0, 1};
 
+                // SKYUI_CONFIGURABLE_LAYOUT_V1: preserve the calibrated
+                // normal-menu anchors (41.5, right margin 32, row 404).
                 orientRight = i >= 3;
-                x = orientRight ? SCREEN_WIDTH - ScaleX(32.0f) : startx;
-                y = starty + ScaleY(spacing * helpRows[i]);
+                x = orientRight
+                    ? SCREEN_WIDTH - ScaleX(skyMenuOptions.helperRightMargin)
+                    : ScaleX(skyMenuOptions.helperLeftX);
+                y = ScaleY(skyMenuOptions.helperStartY + spacing * helpRows[i]);
                 // SKYUI_MODLOADER_PROMPT_RIGHT_V1
                 // Move icon and label together.
                 // Restrict this adjustment to GAME > MOD CONFIG.
@@ -3491,8 +4014,32 @@ static inline void DrawHelpText(CMenuManager* _this) {
                     it == "SK_MODL") {
 
                     orientRight = true;
-                    x = SCREEN_WIDTH - ScaleX(32.0f);
+                    x = SCREEN_WIDTH - ScaleX(skyMenuOptions.helperRightMargin);
                 }
+            }
+            // Offset the complete sprite + string group together.
+            const auto& promptLayout =
+                _this->m_nCurrentMenuPage == MENUPAGE_MAP
+                    ? skyMenuOptions.bigMapHelperLayout
+                    : skyMenuOptions.PromptLayout(it == "SK_MODL");
+            // SKYUI_CONTROLS_HELPER_STAGE1_V1: group offsets, not other menus.
+            if (_this->m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS &&
+                currentInput == INPUT_STANDARD) {
+                const bool rightColumn = i >= 3;
+                x += ScaleX(rightColumn ? skyMenuOptions.controlsHelperRightOffsetX
+                                        : skyMenuOptions.controlsHelperLeftOffsetX);
+                y += ScaleY(rightColumn ? skyMenuOptions.controlsHelperRightOffsetY
+                                        : skyMenuOptions.controlsHelperLeftOffsetY);
+                if (i == 1)
+                    y += ScaleY(skyMenuOptions.controlsHelperRowSpacing - skyMenuOptions.helperRowSpacing);
+            }
+            x += ScaleX(promptLayout.offsetX);
+            y += ScaleY(promptLayout.offsetY);
+            // SKYUI_GALLERY_HELPER_CONFIG_V35: shift sprite and label together.
+            if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+                it == "FE_HLPW") {
+                x += ScaleX(skyMenuOptions.galleryHelperOffsetX);
+                y += ScaleY(skyMenuOptions.galleryHelperOffsetY);
             }
 #endif
             if (!it.empty()) {
@@ -3545,11 +4092,15 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 if (naturalWidth > columnWidth)
                     CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.78f * skyMenuOptions.helpScale));
 #elif defined(GTASA)
-                CFont::SetScaleForCurrentlanguage(ScaleX(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
+                CFont::SetScaleForCurrentlanguage(
+                    ScaleX(promptLayout.textScaleX * skyMenuOptions.helpScale),
+                    ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
                 const float columnWidth = ScaleX(110.0f);
                 const float naturalWidth = CFont::GetStringWidth(str, true);
                 if (naturalWidth > columnWidth)
-                    CFont::SetScaleForCurrentlanguage(ScaleX(0.35f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.95f * skyMenuOptions.helpScale));
+                    CFont::SetScaleForCurrentlanguage(
+                        ScaleX(promptLayout.textScaleX * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
+                        ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
 #endif
                 float offset = 0.0f;
                 if (orientRight) {
@@ -3557,7 +4108,9 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 }
 
 #ifdef GTASA
-                if (!promptDrawn)
+                // SKYUI_MODCONFIG_INI_AND_FLICKER_FIX_V1
+                // Never let the native text path duplicate MOD CONFIG.
+                if (!promptDrawn && it != "SK_MODL")
                     CFont::PrintString(x - offset, y, str);
 #else
                 CFont::PrintString(x - offset, y, str);
@@ -3574,20 +4127,21 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 // Inherit FONT_MENU, grey colour, shadow and other state from
                 // the GTA SA help renderer above.
                 CFont::SetScaleForCurrentlanguage(
-                    ScaleX(0.35f * skyMenuOptions.helpScale),
-                    ScaleY(0.95f * skyMenuOptions.helpScale));
+                    ScaleX(skyMenuOptions.helperLayout.textScaleX * skyMenuOptions.helpScale),
+                    ScaleY(skyMenuOptions.helperLayout.textScaleY * skyMenuOptions.helpScale));
 
                 const float columnWidth = ScaleX(110.0f);
                 const float naturalWidth = CFont::GetStringWidth(skyUiHelp, true);
 
                 if (naturalWidth > columnWidth) {
                     CFont::SetScaleForCurrentlanguage(
-                        ScaleX(0.35f * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
-                        ScaleY(0.95f * skyMenuOptions.helpScale));
+                        ScaleX(skyMenuOptions.helperLayout.textScaleX * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
+                        ScaleY(skyMenuOptions.helperLayout.textScaleY * skyMenuOptions.helpScale));
                 }
 
-                const float helpX = SCREEN_WIDTH - ScaleX(32.0f);
-                const float helpY = starty + ScaleY(spacing * 2.0f);
+                const float helpX = SCREEN_WIDTH - ScaleX(skyMenuOptions.helperRightMargin) +
+                                    ScaleX(skyMenuOptions.helperLayout.offsetX);
+                const float helpY = starty + ScaleY(spacing * 2.0f + skyMenuOptions.helperLayout.offsetY);
                 const float helpWidth = CFont::GetStringWidth(skyUiHelp, true);
 
                 CFont::PrintString(helpX - helpWidth, helpY, skyUiHelp);
@@ -4586,6 +5140,43 @@ static inline void DrawHelpText(CMenuManager* _this) {
         return w;
     }
 
+#ifdef GTASA
+    // SKYUI_MENU_TAB_HOVER_SCALE_V1
+    // Per-tab animation. Stable hitboxes and navigation geometry.
+    static inline float GetSkyTabHoverProgress(int32_t tab, bool hovered) {
+        static float progress[64] = {};
+        static DWORD lastTick[64] = {};
+
+        if (tab < 0 || tab >= 64)
+            return 0.0f;
+
+        if (!skyMenuOptions.menuTabScaleEnabled) {
+            progress[tab] = 0.0f;
+            lastTick[tab] = 0;
+            return 0.0f;
+        }
+
+        const DWORD now = GetTickCount();
+        const DWORD elapsed = lastTick[tab]
+            ? now - lastTick[tab]
+            : 16u;
+
+        lastTick[tab] = now;
+
+        const float dt = static_cast<float>(
+            std::min<DWORD>(elapsed, 50u));
+
+        // Exponential easing: smooth in and smooth out.
+        const float blend = 1.0f - std::exp(-dt / 65.0f);
+        const float target = hovered ? 1.0f : 0.0f;
+
+        progress[tab] +=
+            (target - progress[tab]) * blend;
+
+        return std::clamp(progress[tab], 0.0f, 1.0f);
+    }
+#endif
+
     static inline void DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, const plugin::char_t* str) {
         const float strWidth = CFont::GetStringWidth(str, false);
 
@@ -4625,7 +5216,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
 #elif GTAVC
         c = CRGBA(225, 225, 225, GetAlpha());
 #elif GTASA
-        c = CRGBA(HUD_COLOUR_ORANGE, GetAlpha());
+        c = CRGBA(215, 146, 24, GetAlpha());
 #endif
 
 #if defined(GTA3) && !defined(LC01)
@@ -4650,7 +5241,28 @@ static inline void DrawHelpText(CMenuManager* _this) {
 #endif
 
             //CSprite2d::DrawRect(rect, CRGBA(255, 255, 255, 255));
+            // SKYUI_SAVE_TAB_INPUT_V4_HITBOXES
+            // Keep the tabs interactive, but the save screen must NOT navigate
+            // from the rendering pass. The input hook consumes the click first.
+#ifdef GTASA
+            const bool skySaveTab = IsSkySavePicker(_this);
+            if (skySaveTab && i >= 0 && i < NUM_TABS) {
+                saveTabHitboxes[i] = rect;
+                saveTabHitboxesValid[i] = true;
+                // SKYUI_SAVE_V8_DRAW_PROBE: confirms visible tabs are in this ASI.
+                if (i == TAB_SAV) {
+                    static DWORD lastDrawTrace = 0;
+                    const DWORD now = GetTickCount();
+                    if (static_cast<DWORD>(now - lastDrawTrace) >= 1000) {
+                        TraceSaveTabInput("tab-render", i, _this);
+                        lastDrawTrace = now;
+                    }
+                }
+            }
             uint8_t hover = CheckHover(_this, rect);
+#else
+            uint8_t hover = CheckHover(_this, rect);
+#endif
 
 #if defined(GTA3) && defined(LC01)
             if (currentTab == i)
@@ -4670,46 +5282,99 @@ static inline void DrawHelpText(CMenuManager* _this) {
 #elif GTAVC
                 c = CRGBA(HUD_COLOUR_GREENLIGHT, GetAlpha());
 #elif GTASA
-                c = CRGBA(HUD_COLOUR_ORANGELIGHT, GetAlpha());
+                // No separate hover color for GTA SA.
 #endif
 
-                if (hover == 2) {
+                if (hover == 2
+#ifdef GTASA
+                    && !skySaveTab
+#endif
+                ) {
                     SwitchTab(_this, i);
                 }
             }
 
             // Clicking the already-selected tab should enter its page too.
-            if (hover == 2 && wasSelectedTab && currentInput == INPUT_TAB) {
+            if (hover == 2 && wasSelectedTab && currentInput == INPUT_TAB
+#ifdef GTASA
+                && !skySaveTab
+#endif
+            ) {
                 EnterTab(_this, i, true);
             }
 
             #ifdef GTASA
-            // SKYUI_MOUSE_HOVER_YELLOW
-            // Override tab text color only while the mouse is hovering.
-            if (hover && _this->m_bShowMouse) {
-                c = CRGBA(226, 192, 99, GetAlpha());
-            }
+
 #endif
 CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
             #ifdef GTASA
-            // SKYUI_UNIFIED_TAB_SELECTION_YELLOW
-            // Mouse, keyboard and controller selection: yellow.
-            // Entered/active menu: white.
+            // SKYUI_MENU_TAB_HOVER_SCALE_V1
             const bool selectedTab = (currentTab == i);
             const bool browsingTabs = (currentInput == INPUT_TAB);
-            const bool mouseHovering = (hover != 0) && _this->m_bShowMouse;
 
-            if (selectedTab && !browsingTabs) {
+            const bool tabMouseHover = hover != 0;
+            const bool tabKeyboardHover =
+                selectedTab && browsingTabs;
+
+            const bool tabHovered =
+                tabMouseHover || tabKeyboardHover;
+
+            // SKYUI_MENU_TAB_HOVER_SCALE_V2
+            // Keyboard/controller focus: white.
+            // Mouse hover: pale yellow.
+            if (tabKeyboardHover) {
                 c = CRGBA(255, 255, 255, GetAlpha());
             }
-            else if ((selectedTab && browsingTabs) || mouseHovering) {
+            else if (tabMouseHover) {
                 c = CRGBA(226, 192, 99, GetAlpha());
+            }
+            else if (selectedTab) {
+                c = CRGBA(255, 255, 255, GetAlpha());
+            }
+            else {
+                c = CRGBA(215, 146, 24, GetAlpha());
             }
 #endif
 CFont::SetColor(c);
 
 #ifdef GTASA
-            PrintSkyTabTracked(x, y, str);
+            const float tabHoverProgress =
+                GetSkyTabHoverProgress(i, tabHovered);
+
+            const float scaleFactorX =
+                1.0f +
+                (skyMenuOptions.menuTabHoverScaleX - 1.0f) *
+                tabHoverProgress;
+
+            const float scaleFactorY =
+                1.0f +
+                (skyMenuOptions.menuTabHoverScaleY - 1.0f) *
+                tabHoverProgress;
+
+            const float baseScaleX =
+                ScaleX(0.57f * skyMenuOptions.tabScale);
+            const float baseScaleY =
+                ScaleY(1.0f * skyMenuOptions.tabScale);
+
+            CFont::SetScale(
+                baseScaleX * scaleFactorX,
+                baseScaleY * scaleFactorY);
+
+            CFont::SetScaleForCurrentlanguage(
+                baseScaleX * scaleFactorX,
+                baseScaleY * scaleFactorY);
+
+            // Keep the tab centered inside its original hitbox.
+            const float animatedX =
+                x - strWidth * (scaleFactorX - 1.0f) * 0.5f;
+
+            CFont::PrintString(
+                animatedX, y, str);
+
+            // Restore normal font size for subsequent drawing.
+            CFont::SetScale(baseScaleX, baseScaleY);
+            CFont::SetScaleForCurrentlanguage(
+                baseScaleX, baseScaleY);
 #else
             CFont::PrintString(x, y, str);
 #endif
@@ -4759,8 +5424,20 @@ CFont::SetColor(c);
             return;
         }
 
-        if (_this->m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS)
+        // SKYUI_CONTROLS_HELPER_STAGE1_V1
+        // Native SA draws Foot/Vehicle binding tables; SkyUI only adds prompts.
+        if (_this->m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS) {
+            if (skyMenuOptions.controlsHelperEnabled && currentInput == INPUT_STANDARD) {
+                SetHelpText(0, "FE_HLPH");   // SELECT
+                SetHelpText(1, "FE_HLPE");   // BACK, controller-layout aware
+                SetHelpText(2, std::string());
+                SetHelpText(3, std::string());
+                SetHelpText(4, "FE_HLPG");   // UP/DOWN MOVE
+                SetHelpText(5, std::string());
+                DrawHelpText(_this);
+            }
             return;
+        }
 
         static bool wasControllerPage = false;
         const bool controllerPage = _this->m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PS2;
@@ -4789,8 +5466,18 @@ CFont::SetColor(c);
         if (_this->m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD)
             return;
 #endif
+#ifdef GTASA
+        // SKYUI_SAVE_SLOT_SHOW_GAME_TABS_V1
+        // The save-slot list is a native submenu: show the same bottom
+        // SkyUI tabs as the GAME menu, with protected input routing.
+        // Keep confirmation/overwrite/save-progress pages unchanged.
+        if (saveMenuActive &&
+            _this->m_nCurrentMenuPage != MENUPAGE_CHOOSE_SAVE_SLOT)
+            return;
+#else
         if (saveMenuActive)
             return;
+#endif
 
         CFont::SetAlphaFade(255);
 
@@ -5140,7 +5827,7 @@ CFont::SetScaleForCurrentlanguage(
 
 #endif
 #ifdef GTASA
-                if (i == MENUPAGE_GALLERY || i == MENUPAGE_GALLERY_DELETE_PHOTO) {
+                if (i == MENUPAGE_GALLERY) {
                     aScreens[i].m_aEntries[j].m_nAction = MENUACTION_NOTHING;
                     aScreens[i].m_aEntries[j].m_EntryName[0] = '\0';
                     aScreens[i].m_aEntries[j].m_nSaveSlot = 0;
@@ -5278,30 +5965,6 @@ CFont::SetScaleForCurrentlanguage(
         strcpy(aScreens[MENUPAGE_GALLERY].m_ScreenName, "FEH_GAL");
         aScreens[MENUPAGE_GALLERY].m_nPreviousPage = MENUPAGE_GALLERY;
 
-        strcpy(aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_ScreenName, "FEH_GAL");
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_nPreviousPage = MENUPAGE_GALLERY;
-
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[0].m_nAction = MENUACTION_LABEL;
-        strcpy(aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[0].m_EntryName, "FEG_DL2");
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[0].m_nX = 0;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[0].m_nY = 0;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[0].m_nAlign = 0;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[0].m_nTargetMenu = MENUPAGE_GALLERY;
-
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[1].m_nAction = MENUACTION_NO;
-        strcpy(aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[1].m_EntryName, "FEM_NO");
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[1].m_nX = 320;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[1].m_nY = 210;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[1].m_nAlign = 0;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[1].m_nTargetMenu = MENUPAGE_GALLERY;
-
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[2].m_nAction = MENUACTION_DELETEGALLERYPHOTO;
-        strcpy(aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[2].m_EntryName, "FEM_YES");
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[2].m_nX = 0;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[2].m_nY = 0;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[2].m_nAlign = 0;
-        aScreens[MENUPAGE_GALLERY_DELETE_PHOTO].m_aEntries[2].m_nTargetMenu = MENUPAGE_NONE;
-
         aScreens[MENUPAGE_LANGUAGE_SETTINGS].m_nPreviousPage = MENUPAGE_DISPLAY_SETTINGS;
         aScreens[MENUPAGE_LANGUAGE_SETTINGS].m_nParentEntry = 6;
 
@@ -5393,7 +6056,14 @@ CFont::SetScaleForCurrentlanguage(
         aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nX = 0;
         aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nY = 0;
 
-        strcpy(aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_EntryName, "FESZ_CA");
+        // SKYUI_SAVE_SLOT_HIDE_NATIVE_CANCEL_V1
+        // The existing SELECT/BACK helper provides the return action.
+        // Hide only the redundant SAVE-slot CANCEL entry (index 9).
+        // Leave DELETE's native CANCEL and all eight save slots alone.
+        aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_EntryName[0] = '\0';
+        aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_nAction = MENUACTION_NOTHING;
+        aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_nTargetMenu = MENUPAGE_NONE;
+        aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_nSaveSlot = 0;
         aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_nAlign = 0;
         aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_nX = 0;
         aScreens[MENUPAGE_CHOOSE_SAVE_SLOT].m_aEntries[9].m_nY = 0;
@@ -5613,16 +6283,71 @@ CFont::SetScaleForCurrentlanguage(
             }
         }
 
+        // Native GTA SA menu arrow, kept separate from GInput helper sprites.
+        skyGalleryArrowAvailable = false;
+        skyGalleryArrowReferenced = false;
+        skyGalleryArrowTxdSlot = CTxdStore::AddTxdSlot("skyui_gallery_arrow");
+        if (skyGalleryArrowTxdSlot != -1 &&
+            CTxdStore::LoadTxd(skyGalleryArrowTxdSlot,
+                GAME_PATH((char*)"models\\fronten1.txd"))) {
+            CTxdStore::AddRef(skyGalleryArrowTxdSlot);
+            skyGalleryArrowReferenced = true;
+            CTxdStore::PushCurrentTxd();
+            CTxdStore::SetCurrentTxd(skyGalleryArrowTxdSlot);
+            skyGalleryArrowSprite.SetTexture("arrow");
+            skyGalleryArrowAvailable = skyGalleryArrowSprite.m_pTexture != nullptr;
+            CTxdStore::PopCurrentTxd();
+        }
+
         // Optional keyboard/mouse button textures from models\pcbtns.txd.
         // Keep the existing text helpers when the TXD cannot be loaded.
         pcbtnsAvailable = false;
         pcbtnsTxdSlot = -1;
 
-        const char* pcbtnsPath = GAME_PATH((char*)"models\\pcbtns.txd");
-        if (plugin::FileExists(pcbtnsPath)) {
+        // SKYUI_PCBTNS_MODULE_PATH_V1
+        // Prefer models\pcbtns.txd beside the loaded SkyUI.asi.
+        // Fall back to the GTA models directory.
+        char skyModulePath[MAX_PATH] = {};
+        HMODULE skyModule = nullptr;
+
+        const BOOL foundSkyModule = GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCSTR>(&pcbtnsAvailable),
+            &skyModule);
+
+        std::string pcbtnsPath;
+
+        if (foundSkyModule &&
+            GetModuleFileNameA(
+                skyModule,
+                skyModulePath,
+                MAX_PATH) != 0) {
+
+            std::string directory(skyModulePath);
+            const size_t separator =
+                directory.find_last_of("\\/");
+
+            if (separator != std::string::npos) {
+                directory.resize(separator + 1);
+
+                const std::string localPath =
+                    directory + "models\\pcbtns.txd";
+
+                if (plugin::FileExists(localPath.c_str()))
+                    pcbtnsPath = localPath;
+            }
+        }
+
+        if (pcbtnsPath.empty()) {
+            pcbtnsPath =
+                GAME_PATH((char*)"models\\pcbtns.txd");
+        }
+
+        if (plugin::FileExists(pcbtnsPath.c_str())) {
             pcbtnsTxdSlot = CTxdStore::AddTxdSlot("skyui_pcbtns");
 
-            if (pcbtnsTxdSlot != -1 && CTxdStore::LoadTxd(pcbtnsTxdSlot, pcbtnsPath)) {
+            if (pcbtnsTxdSlot != -1 && CTxdStore::LoadTxd(pcbtnsTxdSlot, pcbtnsPath.c_str())) {
                 CTxdStore::AddRef(pcbtnsTxdSlot);
                 CTxdStore::PushCurrentTxd();
                 CTxdStore::SetCurrentTxd(pcbtnsTxdSlot);
@@ -5732,6 +6457,15 @@ CFont::SetScaleForCurrentlanguage(
 
 #ifdef GTASA
         GalleryShutdown();
+        skyGalleryArrowSprite.Delete();
+        if (skyGalleryArrowTxdSlot != -1) {
+            if (skyGalleryArrowReferenced)
+                CTxdStore::RemoveRef(skyGalleryArrowTxdSlot);
+            CTxdStore::RemoveTxdSlot(skyGalleryArrowTxdSlot);
+            skyGalleryArrowTxdSlot = -1;
+        }
+        skyGalleryArrowAvailable = false;
+        skyGalleryArrowReferenced = false;
 #endif
 
         frontendSprites.Clear();
@@ -5850,26 +6584,159 @@ CFont::SetScaleForCurrentlanguage(
         galleryPhotos.clear();
         numGalleryPhotos = 0;
         currentGalleryPhoto = 0;
-    }
-
-    static inline void ProcessGallery(CMenuManager* _this) {
-        if (numGalleryPhotos <= 0 || galleryDeleteTimer > CTimer::m_snTimeInMillisecondsPauseMode) return;
-        galleryDeleteTimer = 0;
-        if (GetLeft()) currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - 1) % numGalleryPhotos;
-        else if (GetRight()) currentGalleryPhoto = (currentGalleryPhoto + 1) % numGalleryPhotos;
-        if (GetEnter()) SwitchMenuPage(_this, MENUPAGE_GALLERY_DELETE_PHOTO, true);
+        galleryFullView = false;
+        galleryDeleteConfirmActive = false;
+        galleryDeleteChoiceYes = false;
+        galleryConsumeNativeInputFrame = false;
+        galleryDeleteTargetPath.clear();
     }
 
     static inline void ProcessGalleryDeletePic(CMenuManager*) {
         if (currentGalleryPhoto < 0 || currentGalleryPhoto >= numGalleryPhotos || GalleryDirectory().empty()) return;
         std::error_code ec;
-        const auto path = GalleryDirectory() / ("gallery" + std::to_string(galleryPhotos[currentGalleryPhoto].id) + ".jpg");
+        const auto path = galleryPhotos[currentGalleryPhoto].path;
         const bool removed = std::filesystem::remove(path, ec);
         galleryStatus = ec ? "Could not delete photograph" : removed ? "Photograph deleted" : "Photograph no longer exists";
         scanGalleryPhotos = true;
         galleryDeleteTimer = CTimer::m_snTimeInMillisecondsPauseMode + 500;
     }
 
+    // SKYUI_GALLERY_CONFIRM_MOUSE_CURSOR_V2
+    // SKYUI_GALLERY_MODAL_LAYOUT_V54: shared row positions with renderer.
+    static inline CRect GalleryDeleteChoiceHitbox(bool yes) {
+        const float cx = SCREEN_WIDTH * 0.5f;
+        const float cy = ScaleY(240.0f);
+        const float height = std::min(
+            ScaleY(152.0f), SCREEN_HEIGHT - ScaleY(40.0f));
+        const float top = cy - height * 0.5f;
+        const float rowY = top + ScaleY(yes ? 100.0f : 80.0f);
+        return CRect(
+            cx - ScaleX(92.0f), rowY - ScaleY(9.0f),
+            cx + ScaleX(92.0f), rowY + ScaleY(18.0f));
+    }
+
+    static inline void ProcessGallery(CMenuManager* _this) {
+        // SKYUI_GALLERY_DELETE_CONFIRM_V1
+        galleryConsumeNativeInputFrame = false;
+        if (numGalleryPhotos <= 0 ||
+            galleryDeleteTimer > CTimer::m_snTimeInMillisecondsPauseMode)
+            return;
+        galleryDeleteTimer = 0;
+
+        CPad* pad = CPad::GetPad(0);
+        if (!pad) return;
+
+        // Modal owns input, including live frontend mouse coordinates.
+        if (galleryDeleteConfirmActive) {
+            galleryConsumeNativeInputFrame = true;
+            UpdateMouse(_this); // The normal menu path skips updates while hovered.
+
+            const bool click = pad->NewMouseControllerState.lmb &&
+                               !pad->OldMouseControllerState.lmb;
+            const bool mouseMoved =
+                _this->m_nMousePosX != _this->m_nMouseOldPosX ||
+                _this->m_nMousePosY != _this->m_nMouseOldPosY;
+            int hoveredChoice = -1;
+            if (_this->m_bShowMouse) {
+                const float mx = static_cast<float>(_this->m_nMousePosX);
+                const float my = static_cast<float>(_this->m_nMousePosY);
+                const CRect noRect = GalleryDeleteChoiceHitbox(false);
+                const CRect yesRect = GalleryDeleteChoiceHitbox(true);
+                if (mx >= noRect.left && mx <= noRect.right &&
+                    my >= noRect.top && my <= noRect.bottom)
+                    hoveredChoice = 0;
+                else if (mx >= yesRect.left && mx <= yesRect.right &&
+                         my >= yesRect.top && my <= yesRect.bottom)
+                    hoveredChoice = 1;
+            }
+
+            if (GetEsc() || GetEscGamePadOnly()) {
+                galleryDeleteConfirmActive = false;
+                galleryDeleteTargetPath.clear();
+                ClearInput();
+                return;
+            }
+            if (GetUp())
+                galleryDeleteChoiceYes = false;
+            else if (GetDown())
+                galleryDeleteChoiceYes = true;
+
+            // Mouse movement changes selection; a stationary mouse never
+            // overrides the choice made with keyboard or controller.
+            if (hoveredChoice >= 0 && (mouseMoved || click))
+                galleryDeleteChoiceYes = hoveredChoice == 1;
+
+            const bool confirm = GetEnter() || (click && hoveredChoice >= 0);
+            if (confirm) {
+                const bool validTarget =
+                    currentGalleryPhoto >= 0 &&
+                    currentGalleryPhoto < numGalleryPhotos &&
+                    galleryPhotos[currentGalleryPhoto].path == galleryDeleteTargetPath;
+                const bool performDelete = galleryDeleteChoiceYes && validTarget;
+                galleryDeleteConfirmActive = false;
+                galleryDeleteTargetPath.clear();
+                if (performDelete)
+                    ProcessGalleryDeletePic(_this);
+                ClearInput();
+            }
+            return;
+        }
+        const bool deleteKey =
+            (pad->NewKeyState.del && !pad->OldKeyState.del) ||
+            (pad->NewState.Select && !pad->OldState.Select);
+        if (deleteKey && currentGalleryPhoto >= 0 &&
+            currentGalleryPhoto < numGalleryPhotos) {
+            galleryDeleteConfirmActive = true;
+            galleryDeleteChoiceYes = false;
+            galleryDeleteTargetPath = galleryPhotos[currentGalleryPhoto].path;
+            galleryConsumeNativeInputFrame = true;
+            ClearInput();
+            return;
+        }
+
+        // Preserve the original single-image mode for tileGallery=0.
+        if (!skyMenuOptions.tileGallery) {
+            galleryFullView = false;
+            if (GetLeft())
+                currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - 1) % numGalleryPhotos;
+            else if (GetRight())
+                currentGalleryPhoto = (currentGalleryPhoto + 1) % numGalleryPhotos;
+            return;
+        }
+
+        if (!galleryFullView) {
+            const int pageStart = (currentGalleryPhoto / 6) * 6;
+            const int pageEnd = std::min(pageStart + 6, numGalleryPhotos);
+            const int slot = currentGalleryPhoto - pageStart;
+            const int column = slot % 3;
+            if (GetLeft()) {
+                if (slot > 0) --currentGalleryPhoto;
+            }
+            else if (GetRight()) {
+                if (currentGalleryPhoto + 1 < pageEnd) ++currentGalleryPhoto;
+            }
+            else if (GetUp()) {
+                if (slot >= 3) currentGalleryPhoto -= 3;
+                else if (pageStart >= 6)
+                    currentGalleryPhoto = std::min(pageStart - 3 + column, pageStart - 1);
+            }
+            else if (GetDown()) {
+                if (slot < 3 && currentGalleryPhoto + 3 < pageEnd)
+                    currentGalleryPhoto += 3;
+                else if (pageStart + 6 < numGalleryPhotos)
+                    currentGalleryPhoto = std::min(pageStart + 6 + column, numGalleryPhotos - 1);
+            }
+            if (GetEnter()) galleryFullView = true;
+        }
+        else {
+            if (GetLeft())
+                currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - 1) % numGalleryPhotos;
+            else if (GetRight())
+                currentGalleryPhoto = (currentGalleryPhoto + 1) % numGalleryPhotos;
+            // SELECT in Full View returns to the selected tile.
+            if (GetEnter()) galleryFullView = false;
+        }
+    }
     static inline CRect ScaleImage(float imageWidth, float imageHeight, float targetWidth, float targetHeight, float x, float y) {
         const float scale = std::min(targetWidth / std::max(imageWidth, 1.0f), targetHeight / std::max(imageHeight, 1.0f));
         const float w = imageWidth * scale * 0.5f, h = imageHeight * scale * 0.5f;
@@ -5878,12 +6745,12 @@ CFont::SetScaleForCurrentlanguage(
 
     static inline void ScanGallery(CMenuManager* _this) {
         if (!scanGalleryPhotos) return;
-        const int selectedId = currentGalleryPhoto >= 0 && currentGalleryPhoto < numGalleryPhotos ? galleryPhotos[currentGalleryPhoto].id : 0;
+        const std::filesystem::path selectedPath = currentGalleryPhoto >= 0 && currentGalleryPhoto < numGalleryPhotos ? galleryPhotos[currentGalleryPhoto].path : std::filesystem::path{};
         GalleryShutdown();
         if (!GalleryDirectory().empty()) {
-            for (int id : skyui::ScanGalleryFiles(GalleryDirectory())) {
-                if (id == selectedId) currentGalleryPhoto = static_cast<int>(galleryPhotos.size());
-                galleryPhotos.push_back({id, nullptr, false});
+            for (const auto& path : skyui::ScanGalleryFiles(GalleryDirectory())) {
+                if (path == selectedPath) currentGalleryPhoto = static_cast<int>(galleryPhotos.size());
+                galleryPhotos.push_back({path, nullptr, false});
             }
         }
         numGalleryPhotos = static_cast<int>(galleryPhotos.size());
@@ -5896,7 +6763,15 @@ CFont::SetScaleForCurrentlanguage(
         // Keep just one full-size image resident, rather than 128 unbounded textures.
         for (int i = 0; i < numGalleryPhotos; ++i) {
             auto& photo = galleryPhotos[i];
-            if (i != currentGalleryPhoto && photo.texture) {
+            // SKYUI_GALLERY_V3
+            // Keep only the current grid page (maximum six photos)
+            // or the currently opened full-size photograph.
+            const int firstVisible = (currentGalleryPhoto / 6) * 6;
+            const bool keepTexture = galleryFullView
+                ? (i == currentGalleryPhoto)
+                : (i >= firstVisible && i < firstVisible + 6);
+
+            if (!keepTexture && photo.texture) {
                 RwTextureDestroy(photo.texture);
                 photo.texture = nullptr;
                 photo.attempted = false;
@@ -5906,12 +6781,91 @@ CFont::SetScaleForCurrentlanguage(
         if (photo.texture || photo.attempted) return;
         photo.attempted = true;
         plugin::Image* img = nullptr;
-        const auto path = GalleryDirectory() / ("gallery" + std::to_string(photo.id) + ".jpg");
+        const auto path = photo.path;
         if (plugin::CreateImageFromFile(path.string(), img) && img) {
             photo.texture = CreateRwTexture(img->width, img->height, img->pixels);
         }
         if (img) img->Release();
         if (!photo.texture) galleryStatus = "This photograph could not be loaded";
+    }
+
+    // SKYUI_GALLERY_DELETE_CONFIRM_V1
+    // Native GTA menu-font overlay, kept on MENUPAGE_GALLERY (no page-ID alias).
+    // Native Quit Game-inspired layout: no modal box, actual fronten1 arrow.
+    static inline void DrawGalleryDeleteConfirm() {
+        if (!galleryDeleteConfirmActive) return;
+
+        const float cx = SCREEN_WIDTH * 0.5f;
+        const float cy = ScaleY(240.0f);
+        const float width = std::min(
+            ScaleX(440.0f), SCREEN_WIDTH - ScaleX(40.0f));
+        const float height = std::min(
+            ScaleY(152.0f), SCREEN_HEIGHT - ScaleY(40.0f));
+        const float left = cx - width * 0.5f;
+        const float top = cy - height * 0.5f;
+
+        // Borderless photo-delete confirmation.
+        CSprite2d::DrawRect(
+            CRect(left, top, left + width, top + height),
+            CRGBA(0, 0, 0, 240));
+
+        const CRGBA headerColor(172, 203, 241, 255);
+        const CRGBA activeColor(172, 203, 241, 255);
+        const CRGBA inactiveColor(74, 90, 107, 255);
+
+        // Equalized VISUAL gaps: Gothic title -> subtitle question -> NO.
+        // Font glyph heights differ, so the baseline steps are intentionally unequal.
+        const float titleY = top + ScaleY(16.0f);
+        const float questionY = top + ScaleY(52.0f);
+        const float noY = top + ScaleY(80.0f);
+        const float yesY = top + ScaleY(100.0f);
+        const float activeY = galleryDeleteChoiceYes ? yesY : noY;
+
+        CFont::SetProportional(true);
+        CFont::SetBackground(false, false);
+        CFont::SetOrientation(ALIGN_CENTER);
+        CFont::SetWrapx(SCREEN_WIDTH);
+        CFont::SetRightJustifyWrap(0.0f);
+        CFont::SetDropShadowPosition(1);
+        CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+        CFont::SetEdge(1);
+
+        CFont::SetFontStyle(FONT_GOTHIC);
+        CFont::SetScaleForCurrentlanguage(
+            ScaleX(0.78f), ScaleY(1.38f));
+        CFont::SetColor(headerColor);
+        CFont::PrintString(cx, titleY, "Delete Photo");
+
+        CFont::SetFontStyle(FONT_SUBTITLES);
+        CFont::SetScaleForCurrentlanguage(
+            ScaleX(0.54f), ScaleY(0.92f));
+        CFont::SetColor(inactiveColor);
+        CFont::PrintString(cx, questionY,
+            "Are you sure you want to delete this photo?");
+
+        CFont::SetFontStyle(FONT_MENU);
+        CFont::SetScaleForCurrentlanguage(
+            ScaleX(0.55f), ScaleY(1.05f));
+        CFont::SetColor(
+            galleryDeleteChoiceYes ? inactiveColor : activeColor);
+        CFont::PrintString(cx, noY, TheText.Get("FEM_NO"));
+        CFont::SetColor(
+            galleryDeleteChoiceYes ? activeColor : inactiveColor);
+        CFont::PrintString(cx, yesY, TheText.Get("FEM_YES"));
+
+        if (skyGalleryArrowAvailable) {
+            // Base offset was adjusted from V5.3 to sit beside NO/YES;
+            // additional XY tuning is live-configurable, no rebuild needed.
+            const float arrowLeft = cx - ScaleX(45.0f)
+                + ScaleX(galleryDeleteCursorOffsetX);
+            const float arrowTop = activeY + ScaleY(2.0f)
+                + ScaleY(galleryDeleteCursorOffsetY);
+            skyGalleryArrowSprite.Draw(
+                CRect(arrowLeft, arrowTop,
+                      arrowLeft + ScaleY(galleryDeleteCursorWidth),
+                      arrowTop + ScaleY(galleryDeleteCursorHeight)),
+                activeColor);
+        }
     }
 
     static inline void DrawGallery(CMenuManager* _this) {
@@ -5921,12 +6875,49 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetOrientation(ALIGN_LEFT);
         CFont::SetScale(ScaleX(0.3f), ScaleY(0.7f));
         CFont::SetColor(CRGBA(225, 225, 225, 255));
-        PrintPlain(ScaleXKeepCentered(40.0f), ScaleY(100.0f), std::string(ShowControllerPrompts() ? "Square/X: save camera photos " : "F5: save camera photos ") + (_this->m_bPrefsSavePhotos ? "On" : "Off"));
+        // SKYUI_GALLERY_V58_STATUS_RENDER
+        // Photo event/status at user-adjustable top-row position.
         if (!galleryStatus.empty()) {
-            // Match the F5 helper row and anchor status text to the right.
-            const float galleryStatusRight = SCREEN_WIDTH - ScaleXKeepCentered(40.0f);
-            const float galleryStatusWidth = CFont::GetStringWidth(galleryStatus.c_str(), true);
-            PrintPlain(galleryStatusRight - galleryStatusWidth, ScaleY(100.0f), galleryStatus);
+            std::string statusLine;
+            statusLine.reserve(galleryStatus.size() + 22);
+            bool previousSpace = false;
+            for (char ch : galleryStatus) {
+                if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
+                if (ch == ' ' && previousSpace) continue;
+                statusLine.push_back(ch);
+                previousSpace = (ch == ' ');
+            }
+            if (!statusLine.empty()) {
+                statusLine += " ( " + std::to_string(numGalleryPhotos) + " )";
+                // [GALLERY] offsets are retained for backwards compatibility.
+                // [GALLERY_TOP_ROW] offsets add independent user positioning.
+                const float statusLeft = SCREEN_WIDTH * 0.5f +
+                    ScaleX(45.0f + skyMenuOptions.galleryStatusOffsetX + galleryTopStatusX);
+                const float statusY = ScaleY(
+                    100.0f + skyMenuOptions.galleryStatusOffsetY + galleryTopStatusY);
+                const float maxWidth = std::max(ScaleX(80.0f),
+                    SCREEN_WIDTH - statusLeft - ScaleX(20.0f));
+
+                CFont::SetProportional(true);
+                CFont::SetFontStyle(FONT_MENU);
+                CFont::SetOrientation(ALIGN_LEFT);
+                CFont::SetColor(CRGBA(
+                    galleryTopTextR, galleryTopTextG, galleryTopTextB, GetAlpha(255)));
+                CFont::SetScaleForCurrentlanguage(
+                    ScaleX(galleryTopTextScaleX), ScaleY(galleryTopTextScaleY));
+                const float measuredWidth =
+                    CFont::GetStringWidth(statusLine.c_str(), true);
+                if (measuredWidth > maxWidth && measuredWidth > 0.0f) {
+                    CFont::SetScaleForCurrentlanguage(
+                        ScaleX(galleryTopTextScaleX * (maxWidth / measuredWidth)),
+                        ScaleY(galleryTopTextScaleY));
+                }
+                CFont::SetWrapx(SCREEN_WIDTH - ScaleX(10.0f));
+                CFont::SetRightJustifyWrap(0.0f);
+                CFont::PrintString(statusLeft, statusY, statusLine.c_str());
+                CFont::SetScale(ScaleX(0.3f), ScaleY(0.7f));
+                CFont::SetOrientation(ALIGN_LEFT);
+            }
         }
 
         if (currentInput == INPUT_TAB) {
@@ -5961,18 +6952,179 @@ CFont::SetScaleForCurrentlanguage(
             CFont::PrintString(ScaleXKeepCentered(100.0f), ScaleY(247.0f), gString);
         }
         else {
-            const float w = (528.0f / 2);
-            const float h = (264.0f / 2);
+            // SKYUI_GALLERY_V3
+            if (skyMenuOptions.tileGallery && !galleryFullView) {
+                if (numGalleryPhotos <= 0)
+                    return;
+
+                const int firstPhoto = (currentGalleryPhoto / 6) * 6;
+
+                const float tileW = ScaleX(168.0f);
+                const float tileH = ScaleY(108.0f);
+
+                for (int slot = 0; slot < 6; ++slot) {
+                    const int photoIndex = firstPhoto + slot;
+
+                    if (photoIndex >= numGalleryPhotos)
+                        break;
+
+                    const int column = slot % 3;
+                    const int row = slot / 3;
+
+                    const float cx =
+                        SCREEN_WIDTH * 0.5f +
+                        ScaleX((column - 1) * 178.0f);
+
+                    const float cy =
+                        ScaleY(190.0f + row * 122.0f);
+
+                    const float halfW = tileW * 0.5f;
+                    const float halfH = tileH * 0.5f;
+
+                    CSprite2d::DrawRect(
+                        CRect(
+                            cx - halfW,
+                            cy - halfH,
+                            cx + halfW,
+                            cy + halfH
+                        ),
+                        CRGBA(0, 0, 0, 255)
+                    );
+
+                    // Reuse existing JPEG texture loading.
+                    const int selectedPhoto = currentGalleryPhoto;
+                    currentGalleryPhoto = photoIndex;
+                    LoadCurrentGalleryPhoto();
+                    currentGalleryPhoto = selectedPhoto;
+
+                    RwTexture* texture =
+                        galleryPhotos[photoIndex].texture;
+
+                    if (texture && texture->raster) {
+                        CRect imageRect = ScaleImage(
+                            texture->raster->width,
+                            texture->raster->height,
+                            tileW,
+                            tileH,
+                            cx,
+                            cy
+                        );
+
+                        RwRenderStateSet(
+                            rwRENDERSTATETEXTURERASTER,
+                            RwTextureGetRaster(texture)
+                        );
+
+                        CSprite2d::SetVertices(
+                            imageRect,
+                            CRGBA(255, 255, 255, 255),
+                            CRGBA(255, 255, 255, 255),
+                            CRGBA(255, 255, 255, 255),
+                            CRGBA(255, 255, 255, 255)
+                        );
+
+                        RwIm2DRenderPrimitive(
+                            rwPRIMTYPETRIFAN,
+                            CSprite2d::maVertices,
+                            4
+                        );
+                    }
+
+                    const bool selected =
+                        photoIndex == currentGalleryPhoto;
+
+                    DrawUnfilledRect(
+                        cx,
+                        cy,
+                        ScaleY(selected ? 4.0f : 2.0f),
+                        tileW,
+                        tileH,
+                        selected
+                            ? CRGBA(215, 146, 24, 255)
+                            : CRGBA(100, 100, 100, 255)
+                    );
+                }
+
+                DrawGalleryDeleteConfirm();
+                return;
+            }
+
+             // SKYUI_GALLERY_FLUID_VIEW_V1
+            // Dynamically fit both image and border within the viewer.
+            const float photoCenterX = SCREEN_WIDTH * 0.5f;
             const float photoCenterY = ScaleY(252.0f);
 
-            if (currentGalleryPhoto < 0 || currentGalleryPhoto >= numGalleryPhotos) return;
+            if (currentGalleryPhoto < 0 || currentGalleryPhoto >= numGalleryPhotos)
+                return;
+
             LoadCurrentGalleryPhoto();
 
-            CSprite2d::DrawRect(CRect((SCREEN_WIDTH / 2) - ScaleX(w), photoCenterY - ScaleY(h), (SCREEN_WIDTH / 2) + ScaleX(w), photoCenterY + ScaleY(h)), CRGBA(HUD_COLOUR_BLACK, 255));
-
             RwTexture* t = galleryPhotos[currentGalleryPhoto].texture;
-            if (t) {
-                CRect rect = ScaleImage(t->raster->width, t->raster->height, ScaleX(w * 2), ScaleY(h * 2), SCREEN_WIDTH / 2, photoCenterY);
+            RwRaster* raster = t ? RwTextureGetRaster(t) : nullptr;
+
+            const float imageWidth =
+                raster && raster->width > 0
+                    ? static_cast<float>(raster->width) : 528.0f;
+
+            const float imageHeight =
+                raster && raster->height > 0
+                    ? static_cast<float>(raster->height) : 264.0f;
+
+            const float maxWidth = std::max(
+                1.0f,
+                std::min(ScaleX(528.0f),
+                         SCREEN_WIDTH - ScaleX(80.0f))
+            );
+
+            const float topLimit = ScaleY(120.0f);
+            const float bottomLimit = std::min(
+                ScaleY(384.0f),
+                SCREEN_HEIGHT - ScaleY(50.0f)
+            );
+
+            const float maxHeight = std::max(
+                1.0f,
+                2.0f * std::min(
+                    photoCenterY - topLimit,
+                    bottomLimit - photoCenterY
+                )
+            );
+
+            const float scale = std::min(
+                maxWidth / imageWidth,
+                maxHeight / imageHeight
+            );
+
+            const float frameWidth = imageWidth * scale;
+            const float frameHeight = imageHeight * scale;
+
+            const float w = frameWidth * 0.5f;
+            const float h = frameHeight * 0.5f;
+
+            const CRect frameRect(
+                photoCenterX - w,
+                photoCenterY - h,
+                photoCenterX + w,
+                photoCenterY + h
+            );
+
+            CSprite2d::DrawRect(
+                frameRect,
+                CRGBA(HUD_COLOUR_BLACK, 255)
+            );
+
+            if (t && raster) {
+                const float inset = std::min(
+                    ScaleY(4.0f),
+                    std::min(w, h) * 0.25f
+                );
+
+                CRect rect(
+                    frameRect.left + inset,
+                    frameRect.top + inset,
+                    frameRect.right - inset,
+                    frameRect.bottom - inset
+                );
 
                 RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(t));
                 CSprite2d::SetVertices(rect, CRGBA(255, 255, 255, 255), CRGBA(255, 255, 255, 255), CRGBA(255, 255, 255, 255), CRGBA(255, 255, 255, 255));
@@ -5994,12 +7146,13 @@ CFont::SetScaleForCurrentlanguage(
                 CFont::SetScale(ScaleX(0.8f), ScaleY(0.8f));
 
                 char buff[32];
-                snprintf(buff, sizeof(buff), "%d / %d", currentGalleryPhoto + 1, numGalleryPhotos);
-                CFont::PrintString((SCREEN_WIDTH / 2) + ScaleX(w - 33.0f), photoCenterY + ScaleY(h - 37.0f), buff);
+                snprintf(buff, sizeof(buff), "%d/%d ( %d )", currentGalleryPhoto + 1, numGalleryPhotos, numGalleryPhotos);
+                CFont::PrintString(frameRect.right - ScaleX(33.0f), frameRect.bottom - ScaleY(37.0f), buff);
             }
 
-            DrawUnfilledRect(SCREEN_WIDTH / 2, photoCenterY, ScaleY(4.0f), ScaleX(w * 2), ScaleY(h * 2), CRGBA(HUD_COLOUR_BLACK, 255));
-            DrawUnfilledRect(SCREEN_WIDTH / 2, photoCenterY, ScaleY(3.0f), ScaleX(w * 2), ScaleY(h * 2), CRGBA(HUD_COLOUR_GREYDARK, 255));
+            DrawUnfilledRect(photoCenterX, photoCenterY, ScaleY(4.0f), frameWidth, frameHeight, CRGBA(HUD_COLOUR_BLACK, 255));
+            DrawUnfilledRect(photoCenterX, photoCenterY, ScaleY(3.0f), frameWidth, frameHeight, CRGBA(HUD_COLOUR_GREYDARK, 255));
+            DrawGalleryDeleteConfirm();
         }
     }
 
@@ -6541,17 +7694,69 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetJustify(false);
         CFont::SetWrapx(SCREEN_WIDTH);
         CFont::SetRightJustifyWrap(0.0f);
-        CFont::SetDropShadowPosition(2);
+        CFont::SetDropShadowPosition(0);
         CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
         CFont::SetColor(CRGBA(HUD_COLOUR_BLUEWHITE, GetAlpha()));
         CFont::SetFontStyle(FONT_GOTHIC);
-        CFont::SetScale(ScaleY(1.30f), ScaleY(2.30f));
+        CFont::SetScale(ScaleY(skyMenuOptions.modloaderHeaderLayout.scaleX),
+                        ScaleY(skyMenuOptions.modloaderHeaderLayout.scaleY));
 
-        CFont::PrintString(
-            ScaleX(40.0f),
-            ScaleY(30.0f),
-            textLoader.Get("SK_MODC")
-        );
+        // SKYUI_MODLOADER_HEADER_OUTLINE_V1
+        // Match the normal SkyUI header outline and letter spacing.
+        const auto& cfg = skyMenuOptions.modloaderHeaderLayout;
+
+        const float headerX = ScaleX(cfg.positionX);
+        const float headerY = ScaleY(cfg.positionY);
+        const float thickness = cfg.outlineThickness;
+        const float headerLetterSpacing = ScaleX(cfg.letterSpacing);
+
+        const plugin::char_t* headerText = textLoader.Get("SK_MODC");
+
+        auto printModLoaderHeader = [&](float x, float y) {
+            if (headerLetterSpacing == 0.0f && cfg.wordSpacing == 1.0f) {
+                CFont::PrintString(x, y, headerText);
+                return;
+            }
+
+            for (const unsigned char* p =
+                     reinterpret_cast<const unsigned char*>(headerText);
+                 *p; ++p) {
+
+                // SKYUI_GOTHIC_WORD_SPACING_V1
+                // Advance explicitly for spaces in Gothic header tracking.
+                if (*p == 0x20) {
+                    x += ScaleY(12.0f * cfg.wordSpacing);
+                    if (p[1] != 0)
+                        x += ScaleX(cfg.letterSpacing);
+                    continue;
+                }
+
+                plugin::char_t glyph[2] = {
+                    static_cast<plugin::char_t>(*p), 0
+                };
+
+                CFont::PrintString(x, y, glyph);
+                x += CFont::GetStringWidth(glyph, false);
+
+                if (p[1] != 0)
+                    x += headerLetterSpacing;
+            }
+        };
+
+        if (!menu->m_bGameNotLoaded &&
+            cfg.outlineEnabled &&
+            thickness > 0.0f) {
+
+            CFont::SetColor(CRGBA(0, 0, 0, GetAlpha()));
+
+            printModLoaderHeader(headerX - thickness, headerY);
+            printModLoaderHeader(headerX + thickness, headerY);
+            printModLoaderHeader(headerX, headerY - thickness);
+            printModLoaderHeader(headerX, headerY + thickness);
+        }
+
+        CFont::SetColor(CRGBA(172, 203, 241, GetAlpha()));
+        printModLoaderHeader(headerX, headerY);
 
         // ModLoader root mirrors the five initial frontend tabs.
         // Layout: GAME / CONTROLS / AUDIO, then DISPLAY / GRAPHICS.
@@ -6640,8 +7845,7 @@ CFont::SetScaleForCurrentlanguage(
                 GetSkyTabTrackedWidth(str);
 
             CRGBA colour(
-                HUD_COLOUR_ORANGE,
-                GetAlpha()
+                215, 146, 24, GetAlpha()
             );
 
             CRect rect;
@@ -6665,15 +7869,57 @@ CFont::SetScaleForCurrentlanguage(
                 menu->m_nMousePosY >= rect.top &&
                 menu->m_nMousePosY <= rect.bottom;
 
-            if (selectedModLoaderTab && !browsingModLoaderTabs) {
+            const bool modLoaderKeyboardHover =
+                selectedModLoaderTab && browsingModLoaderTabs;
+
+            const bool modLoaderHovered =
+                modLoaderMouseHover || modLoaderKeyboardHover;
+
+            // Keyboard/controller focus: white.
+            // Mouse hover: pale yellow.
+            if (modLoaderKeyboardHover) {
                 colour = CRGBA(255, 255, 255, GetAlpha());
             }
-            else if ((selectedModLoaderTab && browsingModLoaderTabs) ||
-                     modLoaderMouseHover) {
+            else if (modLoaderMouseHover) {
                 colour = CRGBA(226, 192, 99, GetAlpha());
             }
-CFont::SetColor(colour);
-            PrintSkyTabTracked(x, y, str);
+            else if (selectedModLoaderTab) {
+                colour = CRGBA(255, 255, 255, GetAlpha());
+            }
+            else {
+                colour = CRGBA(215, 146, 24, GetAlpha());
+            }
+
+            CFont::SetColor(colour);
+
+            const float tabHoverProgress =
+                GetSkyTabHoverProgress(tab, modLoaderHovered);
+
+            const float scaleFactorX =
+                1.0f +
+                (skyMenuOptions.menuTabHoverScaleX - 1.0f) *
+                tabHoverProgress;
+
+            const float scaleFactorY =
+                1.0f +
+                (skyMenuOptions.menuTabHoverScaleY - 1.0f) *
+                tabHoverProgress;
+
+            const float baseScaleX =
+                ScaleX(0.57f * skyMenuOptions.tabScale);
+            const float baseScaleY =
+                ScaleY(1.0f * skyMenuOptions.tabScale);
+
+            CFont::SetScale(
+                baseScaleX * scaleFactorX,
+                baseScaleY * scaleFactorY);
+
+            const float animatedX =
+                x - width * (scaleFactorX - 1.0f) * 0.5f;
+
+            PrintSkyTabTracked(animatedX, y, str);
+
+            CFont::SetScale(baseScaleX, baseScaleY);
 
             x += width + spacing;
         }
@@ -6684,8 +7930,8 @@ CFont::SetColor(colour);
         SetHelpText(4, "FE_HLPG");
         DrawHelpText(menu);
 
-        const float modLoaderHelpX = ScaleX(32.0f);
-        const float modLoaderHelpY = ScaleY(410.0f);
+        const float modLoaderHelpX = ScaleX(skyMenuOptions.helperLeftX + skyMenuOptions.helperLayout.offsetX);
+        const float modLoaderHelpY = ScaleY(skyMenuOptions.helperStartY + skyMenuOptions.helperLayout.offsetY);
 
         const auto drawModLoaderLeftHelp =
             [&](const std::string& key, float y) {
@@ -6726,7 +7972,7 @@ CFont::SetColor(colour);
 
         drawModLoaderLeftHelp(
             "FE_HLPE",
-            modLoaderHelpY + ScaleY(18.0f));
+            modLoaderHelpY + ScaleY(skyMenuOptions.helperRowSpacing));
     }
     static void __fastcall DrawSaFrontend(CMenuManager* menu, void*) {
         saCursorDraws.clear();
@@ -6948,7 +8194,47 @@ for (int i = 0; i < 5; ++i) {
             }
         }
 
+        // SKYUI_SAVE_NATIVE_DRAW_POINTER_V7
+        // onProcess.after restores the real cursor before rendering. The
+        // native frontend render pass also runs hover checks, so shield it
+        // just while drawing native Save Game, then restore for SkyUI tabs.
+        const bool shieldNativeDraw =
+            IsSkySavePicker(menu) && saveTabInputBlockedFrame;
+        float realDrawX = 0.0f, realDrawY = 0.0f;
+        float realOldDrawX = 0.0f, realOldDrawY = 0.0f;
+        float realTempDrawX = 0.0f, realTempDrawY = 0.0f;
+        if (shieldNativeDraw) {
+            realDrawX = static_cast<float>(menu->m_nMousePosX);
+            realDrawY = static_cast<float>(menu->m_nMousePosY);
+            realOldDrawX = static_cast<float>(menu->m_nMouseOldPosX);
+            realOldDrawY = static_cast<float>(menu->m_nMouseOldPosY);
+            realTempDrawX = static_cast<float>(menu->m_nMouseTempPosX);
+            realTempDrawY = static_cast<float>(menu->m_nMouseTempPosY);
+            menu->m_nMousePosX = 0;
+            menu->m_nMousePosY = 0;
+            menu->m_nMouseOldPosX = 0;
+            menu->m_nMouseOldPosY = 0;
+            menu->m_nMouseTempPosX = 0;
+            menu->m_nMouseTempPosY = 0;
+        }
         plugin::CallMethod<0x57B750, CMenuManager*>(menu);
+        if (shieldNativeDraw) {
+            menu->m_nMousePosX = realDrawX;
+            menu->m_nMousePosY = realDrawY;
+            menu->m_nMouseOldPosX = realOldDrawX;
+            menu->m_nMouseOldPosY = realOldDrawY;
+            menu->m_nMouseTempPosX = realTempDrawX;
+            menu->m_nMouseTempPosY = realTempDrawY;
+            // The cursor was queued by our existing deferred cursor hook
+            // using masked (0,0). Reposition its queued rectangles so it
+            // still renders at the player's real pointer location.
+            for (auto& draw : saCursorDraws) {
+                draw.rect.left += realDrawX;
+                draw.rect.right += realDrawX;
+                draw.rect.top += realDrawY;
+                draw.rect.bottom += realDrawY;
+            }
+        }
 
         // Restore native operands after the map draw.
         if (skyLegendActive) {
@@ -7072,7 +8358,14 @@ for (int i = 0; i < 5; ++i) {
         std::string iniName = PLUGIN_FILENAME;
         iniName = iniName.substr(0, iniName.find_last_of('.')) + ".ini";
         skyMenuOptions.Load(PLUGIN_PATH(iniName.c_str()));
+        ReloadGalleryDeleteCursorSettings();
+        ReloadGalleryTopRowSettings();
+#ifdef GTASA
+        TraceSaveTabInput("asi-startup", -1, nullptr);
+#endif
         if (!skyMenuOptions.enabled) return;
+#ifdef GTASA
+#endif
 
 #ifdef GTA3
         // No green bar
@@ -7398,8 +8691,10 @@ for (int i = 0; i < 5; ++i) {
         }
 
         // No half size map key.
-        plugin::patch::Nop(0x57516D, 4);
-        plugin::patch::Nop(0x576307, 4);
+        // SKYUI_MAP_FONT_DIAGNOSTIC_V1
+        // Temporarily preserve both native map instructions.
+        // plugin::patch::Nop(0x57516D, 4);
+        // plugin::patch::Nop(0x576307, 4);
 
         // SKYUI_NATIVE_GREY_MAP_BORDER_NOP
         // GTA SA 1.0 US: disable native grey overview-map border.
@@ -7453,12 +8748,195 @@ for (int i = 0; i < 5; ++i) {
         };
 
         onProcess.before += [](CMenuManager* _this) {
+            PollIniHotReload();
 #ifdef GTASA
+            // SKYUI_SAVE_V8_PROCESS_PROBE: checks whether Save uses this hook.
+            if (_this->m_nCurrentMenuPage == MENUPAGE_CHOOSE_SAVE_SLOT) {
+                static DWORD lastProcessTrace = 0;
+                const DWORD now = GetTickCount();
+                if (static_cast<DWORD>(now - lastProcessTrace) >= 1000) {
+                    TraceSaveTabInput("process-before", -1, _this);
+                    lastProcessTrace = now;
+                }
+            }
 #endif
 
+#ifdef GTASA
+            // SKYUI_SAVE_BACK_SAME_FRAME_V7
+            // The native save picker can close on Esc before v6's next-frame
+            // request is handled. Switch input ownership in this frame.
+            if (IsSkySavePicker(_this) &&
+                (GetEsc() || GetEscGamePadOnly())) {
+                saveTabPendingNavigation = TAB_SAV;
+                TraceSaveTabInput("back-same-frame", TAB_SAV, _this);
+            }
+            // SKYUI_SAVE_TAB_INPUT_V4_TRANSITION
+            // One frame after the click was consumed, leave the save picker
+            // and enter the ordinary frontend menu before native input runs.
+            if (saveTabPendingNavigation >= 0) {
+                const int32_t requestedTab = saveTabPendingNavigation;
+                saveTabPendingNavigation = -1;
+                saveTabHitboxesValid.fill(false);
+                saveTabCapturedMouse = -1;
+                saveTabInputBlockedFrame = false;
+                TraceSaveTabInput("transition-request", requestedTab, _this);
+
+                if (IsSkySavePicker(_this) &&
+                    requestedTab >= 0 && requestedTab < NUM_TABS &&
+                    IsTabAvailable(_this, requestedTab)) {
+
+                    // SKYUI_SAVE_GAME_BACK_V6
+                    // GAME is a real destination from the save picker.
+                    // Previously it was a no-op and Esc resumed gameplay.
+                    {
+                        // Switching away explicitly ends save selection.
+                        // Do not carry its native input state into the
+                        // normal menu or the same click can select a slot.
+                        saveMenuActive = false;
+                        _this->m_bSaveMenuActive = false;
+                        menuActive = true;
+                        _this->m_bMenuActive = true;
+                        // SKYUI_SAVE_CLEAR_NATIVE_SHUTDOWN_V7
+                        // A native Back path may have queued frontend shutdown.
+                        _this->m_bShutDownFrontEndRequested = false;
+
+                        menuSettings.active = false;
+                        settingsNavigation.Reset();
+
+                        currentTab = static_cast<uint8_t>(requestedTab);
+                        currentInput = INPUT_STANDARD;
+                        _this->m_bStandardInput = true;
+                        _this->SwitchToNewScreen(tabs[requestedTab].targetPage);
+                        _this->m_nCurrentMenuEntry = 0;
+                        _this->m_nHoverOption = 0;
+                        previousMenuPage = _this->m_nCurrentMenuPage;
+                        previousMenuEntry = -1;
+                        justEnteredTab = true;
+                        AudioEngine.ReportFrontendAudioEvent(
+                            FE_SOUND_ENTER, 0.0f, 1.0f);
+                    }
+                    ClearInput();
+                }
+            }
+#endif
+#ifdef GTASA
+            // SKYUI_SAVE_TAB_INPUT_V5_CAPTURE_BEFORE_NATIVE_PROCESS
+            // The old hook at 0x57B457 is too late for some save-slot input
+            // paths, and its press-only check misses the release action.
+            // Capture *both* phases before the native menu Process call.
+            const bool onSavePicker = IsSkySavePicker(_this);
+
+            saveTabInputBlockedFrame = false;
+            if (!onSavePicker) {
+                saveTabCapturedMouse = -1;
+                saveTabDebugPageSeen = false;
+            } else {
+                if (!saveTabDebugPageSeen) {
+                    TraceSaveTabInput("save-picker-enter", -1, _this);
+                    saveTabDebugPageSeen = true;
+                }
+
+                CPad* pad = CPad::GetPad(0);
+                const bool mouseDown = pad->NewMouseControllerState.lmb != 0;
+                const float mx = static_cast<float>(_this->m_nMousePosX);
+                const float my = static_cast<float>(_this->m_nMousePosY);
+                const float newMx = static_cast<float>(_this->m_nMouseTempPosX);
+                const float newMy = static_cast<float>(_this->m_nMouseTempPosY);
+
+                int32_t hoveredTab = -1;
+                for (int32_t i = 0; i < NUM_TABS; ++i) {
+                    if (!saveTabHitboxesValid[i] || !IsTabAvailable(_this, i))
+                        continue;
+                    const CRect& r = saveTabHitboxes[i];
+                    const float marginX = ScaleX(4.0f);
+                    const float marginY = ScaleY(5.0f);
+                    const bool hitCurrent =
+                        mx >= r.left - marginX && mx <= r.right + marginX &&
+                        my >= r.top - marginY && my <= r.bottom + marginY;
+                    const bool hitLatest =
+                        newMx >= r.left - marginX && newMx <= r.right + marginX &&
+                        newMy >= r.top - marginY && newMy <= r.bottom + marginY;
+                    if (hitCurrent || hitLatest) {
+                        hoveredTab = i;
+                        break;
+                    }
+                }
+
+                // Native SA save-slot hitboxes can reach the bottom menu.
+                // Never send footer clicks into native save-slot selection,
+                // even if the click is between two SkyUI tab labels.
+                const bool insideFooter =
+                    (my >= ScaleY(403.0f) && my <= ScaleY(463.0f)) ||
+                    (newMy >= ScaleY(403.0f) && newMy <= ScaleY(463.0f));
+
+                if (saveTabCapturedMouse != -1) {
+                    saveTabInputBlockedFrame = true;
+                    if (!mouseDown) {
+                        if (saveTabCapturedMouse >= 0 &&
+                            hoveredTab == saveTabCapturedMouse) {
+                            saveTabPendingNavigation = saveTabCapturedMouse;
+                            TraceSaveTabInput("tab-released", saveTabCapturedMouse, _this);
+                        } else {
+                            TraceSaveTabInput("footer-release-cancel", saveTabCapturedMouse, _this);
+                        }
+                        saveTabCapturedMouse = -1;
+                    }
+                } else if (mouseDown && (hoveredTab >= 0 || insideFooter)) {
+                    saveTabCapturedMouse = hoveredTab >= 0 ? hoveredTab : -2;
+                    saveTabInputBlockedFrame = true;
+                    TraceSaveTabInput("press-captured", saveTabCapturedMouse, _this);
+                }
+
+                // SKYUI_SAVE_POINTER_MASK_V6
+                // Even on a *hover*, native Save Game cannot own the footer.
+                // Capture is sticky through release so a drag cannot click a
+                // save slot when the pointer exits the footer mid-gesture.
+                const bool footerOwnsPointer = saveTabInputBlockedFrame;
+                // SKYUI_SAVE_HOVER_SMOOTH_V9:
+                // Hover alone must not freeze native mouse position updates.
+                // Protect native input only during a captured click gesture.
+                if (footerOwnsPointer) {
+                    saveTabInputBlockedFrame = true;
+                    saveTabNativePointerMasked = true;
+                    saveTabMouseX = static_cast<float>(_this->m_nMousePosX);
+                    saveTabMouseY = static_cast<float>(_this->m_nMousePosY);
+                    saveTabOldMouseX = static_cast<float>(_this->m_nMouseOldPosX);
+                    saveTabOldMouseY = static_cast<float>(_this->m_nMouseOldPosY);
+                    saveTabTempMouseX = static_cast<float>(_this->m_nMouseTempPosX);
+                    saveTabTempMouseY = static_cast<float>(_this->m_nMouseTempPosY);
+                    saveTabShowMouse = _this->m_bShowMouse;
+                    saveTabNewLmb = pad->NewMouseControllerState.lmb;
+                    saveTabOldLmb = pad->OldMouseControllerState.lmb;
+
+                    // Off the save-slot area during native Process/UserInput.
+                    // Restore all cursor and button fields in onProcess.after,
+                    // *before* SkyUI's own drawing and hover calculation.
+                    _this->m_nMousePosX = 0;
+                    _this->m_nMousePosY = 0;
+                    _this->m_nMouseOldPosX = 0;
+                    _this->m_nMouseOldPosY = 0;
+                    _this->m_nMouseTempPosX = 0;
+                    _this->m_nMouseTempPosY = 0;
+                    _this->m_bShowMouse = false;
+                    pad->NewMouseControllerState.lmb = 0;
+                    pad->OldMouseControllerState.lmb = 0;
+                }
+            }
+#endif
             if (!saveMenuActive && _this->m_bSaveMenuActive) {
+#ifdef GTASA
+                saveTabHitboxesValid.fill(false);
+                saveTabPendingNavigation = -1;
+#endif
                 SwitchTab(_this, TAB_SAV);
                 saveMenuActive = true;
+                // SKYUI_SAVE_CANCEL_SELECTION_V7
+                // Native SwitchToNewScreen(initial save) selects entry 9,
+                // which v3 removed. Start on the first real save-slot.
+                if (_this->m_nCurrentMenuPage == MENUPAGE_CHOOSE_SAVE_SLOT) {
+                    _this->m_nCurrentMenuEntry = 0;
+                    _this->m_nHoverOption = 0;
+                }
             }
 
             if (menuActive || saveMenuActive)
@@ -7467,6 +8945,21 @@ for (int i = 0; i < 5; ++i) {
 
         onProcess.after += [](CMenuManager* _this) {
 #ifdef GTASA
+            // SKYUI_SAVE_POINTER_RESTORE_V6
+            // Never leave native cursor masking active across render frames.
+            if (saveTabNativePointerMasked) {
+                _this->m_nMousePosX = saveTabMouseX;
+                _this->m_nMousePosY = saveTabMouseY;
+                _this->m_nMouseOldPosX = saveTabOldMouseX;
+                _this->m_nMouseOldPosY = saveTabOldMouseY;
+                _this->m_nMouseTempPosX = saveTabTempMouseX;
+                _this->m_nMouseTempPosY = saveTabTempMouseY;
+                _this->m_bShowMouse = saveTabShowMouse;
+                CPad* pad = CPad::GetPad(0);
+                pad->NewMouseControllerState.lmb = saveTabNewLmb;
+                pad->OldMouseControllerState.lmb = saveTabOldLmb;
+                saveTabNativePointerMasked = false;
+            }
             if (pendingLanguageReinit) {
                 pendingLanguageReinit = false;
                 _this->InitialiseChangedLanguageSettings(false);
@@ -7784,6 +9277,33 @@ for (int i = 0; i < 5; ++i) {
 #else
         auto userInput = [](CMenuManager* _this, uint32_t) SKY_FASTCALL_LAMBDA {
 #ifdef GTASA
+            // The Gallery confirmation uses native fonts but owns its input.
+            // Even on the frame it closes, do not forward Esc/Enter to GTA.
+            if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+                currentInput == INPUT_STANDARD && galleryConsumeNativeInputFrame)
+                return;
+            // SKYUI_SAVE_V8_USERINPUT_PROBE: non-click sampled input trace.
+            if (_this->m_nCurrentMenuPage == MENUPAGE_CHOOSE_SAVE_SLOT) {
+                static DWORD lastUserInputTrace = 0;
+                const DWORD now = GetTickCount();
+                if (static_cast<DWORD>(now - lastUserInputTrace) >= 1000) {
+                    TraceSaveTabInput("userinput-enter", -1, _this);
+                    lastUserInputTrace = now;
+                }
+            }
+            // SKYUI_SAVE_USERINPUT_TRACE_V7
+            if (IsSkySavePicker(_this)) {
+                CPad* p = CPad::GetPad(0);
+                if (GetEsc() || GetEscGamePadOnly() ||
+                    p->NewMouseControllerState.lmb != p->OldMouseControllerState.lmb)
+                    TraceSaveTabInput("userinput", saveTabInputBlockedFrame ? 1 : 0, _this);
+            }
+            // SKYUI_SAVE_TAB_INPUT_V5_NATIVE_USERINPUT_GUARD
+            // onProcess.before already captured and suppressed press/release.
+            // Do not forward the same input to the native save-slot handler.
+            if (saveTabInputBlockedFrame && IsSkySavePicker(_this))
+                return;
+
             // ModLoader root owns a native BACK control in the same lower-screen
             // region as the SkyUI tabs. Consume our tab click here BEFORE
             // ModLoader's native UserInput can interpret it as BACK.
@@ -7844,7 +9364,7 @@ for (int i = 0; i < 5; ++i) {
                         break;
 
                     case TAB_CON:
-                        targetPage = MENUPAGE_CONTROLLER_PS2;
+                        targetPage = tabs.at(TAB_CON).targetPage;
                         break;
 
                     case TAB_AUD:
@@ -8077,6 +9597,284 @@ if (!KnownMenu(_this)) { _this->UserInput(); return; }
 #elif GTASA
         plugin::patch::RedirectCall(0x57B457, LAMBDA(void, __fastcall, userInput, CMenuManager*, uint32_t));
         plugin::patch::SetUChar(0x57C2E4, 0xEB);
+
+                // SKYUI_V27_SYNCHRONIZED_ROW_ORIGIN
+        // GTA SA 1.0 US: shift native controls-table origins
+        // from 69 to 65 without changing row spacing.
+        {
+            const uintptr_t sites[] = {
+                0x57F933, // Mouse top
+                0x57F966, // Mouse bottom
+                0x57FA86, // Action label Y
+                0x57FAA2  // Action label Y
+            };
+
+            bool validOrigins = true;
+
+            for (const auto address : sites) {
+                const auto* instruction =
+                    reinterpret_cast<const uint8_t*>(address);
+
+                if (instruction[0] != 0x83 ||
+                    instruction[2] != 0x45) {
+                    validOrigins = false;
+                    break;
+                }
+            }
+
+            const auto* tableOrigin =
+                reinterpret_cast<const uint8_t*>(0x57FAF5);
+
+            if (tableOrigin[0] != 0x6A ||
+                tableOrigin[1] != 0x45) {
+                validOrigins = false;
+            }
+
+            if (validOrigins) {
+                for (const auto address : sites) {
+                    plugin::patch::SetUChar(address + 2, 0x41);
+                }
+
+                plugin::patch::SetUChar(0x57FAF6, 0x41);
+            }
+        }
+        // SKYUI_V28_BINDING_COLUMN_SPACING
+        // GTA SA 1.0 US - horizontal binding-table adjustment.
+        // Preserve action labels, vertical geometry and highlight.
+        {
+            const uint8_t expectedBindingX[] = {
+                0x68, 0x00, 0x00, 0x87, 0x43
+            };
+
+            if (memcmp(
+                    reinterpret_cast<const void*>(0x57E7A0),
+                    expectedBindingX,
+                    sizeof(expectedBindingX)) == 0) {
+
+                // Original: 270.0f
+                // V28:      290.0f
+                plugin::patch::SetFloat(0x57E7A1, 490.0f);
+            }
+        }
+// SKYUI_HIDE_NATIVE_BACK_FOOT_VEHICLE_V2
+        // GTA SA 1.0 US: DrawControllerSetupScreen native footer.
+        // At 0x57FD27 it looks up GXT key FEDS_TB (Back).
+        // At 0x57FD5F it prints this label via CFont::PrintString.
+        // Suppress only that print call. Keep the surrounding hit-testing,
+        // stack cleanup, control bindings, and native Back input unchanged.
+        // The four-line immediate byte check avoids touching another game build.
+        {
+            const unsigned char expectedBackPrint[] = { 0xE8, 0x9C, 0xA9, 0x19, 0x00 };
+            if (memcmp(reinterpret_cast<const void*>(0x57FD5F), expectedBackPrint,
+                       sizeof(expectedBackPrint)) == 0) {
+                plugin::patch::Nop(0x57FD5F, sizeof(expectedBackPrint));
+            }
+        }
+// SKYUI_SA_CONTROLS_ORANGE_V2
+        // Style Foot Controls and Vehicle Controls.
+        // Native GTA SA 1.0 US drawing instructions.
+        {
+            const uint8_t expectedPanel[] = {
+                0xE8, 0xE4, 0x82, 0x1A, 0x00
+            };
+
+            const uint8_t expectedBlue[] = {
+                0x68, 0xF1, 0x00, 0x00, 0x00
+            };
+
+            const uint8_t expectedGreen[] = {
+                0x68, 0xCB, 0x00, 0x00, 0x00
+            };
+
+            const uint8_t expectedRed[] = {
+                0x68, 0xAC, 0x00, 0x00, 0x00
+            };
+
+            const bool valid =
+                memcmp((const void*)0x57F877,
+                       expectedPanel, sizeof(expectedPanel)) == 0 &&
+                memcmp((const void*)0x57EAAD,
+                       expectedBlue, sizeof(expectedBlue)) == 0 &&
+                memcmp((const void*)0x57EAB2,
+                       expectedGreen, sizeof(expectedGreen)) == 0 &&
+                memcmp((const void*)0x57EABB,
+                       expectedRed, sizeof(expectedRed)) == 0;
+
+            if (valid) {
+                // Remove native blue controls-table fill.
+                // Preserve argument pushes and stack cleanup.
+                plugin::patch::Nop(0x57F877, 5);
+
+                // Selected row: RGB(215, 146, 24).
+                // Preserve alpha 255 and native rectangle geometry.
+                plugin::patch::SetInt(0x57EAAE, 24);
+                plugin::patch::SetInt(0x57EAB3, 146);
+                plugin::patch::SetInt(0x57EABC, 215);
+
+                // SKYUI_SA_CONTROLS_FULL_ROW_V5
+                //
+                // Native selected-row rectangle is drawn at 0x57EAD7.
+                // Keep the native row geometry/Y calculation, but
+                // expand the left edge into the action-name column.
+                //
+                // 0x57EA88:
+                //     push 260.0f
+                //
+                // Replace only its immediate operand.
+                if (*reinterpret_cast<const uint8_t*>(0x57EA88) == 0x68) {
+                    plugin::patch::SetFloat(0x57EA89, 20.0f);
+                }
+
+                // Intercept the native selected-row rectangle.
+                                // SKYUI_SA_CONTROLS_OUTLINE_V12
+// SKYUI_SA_CONTROLS_FONT_CONSOLIDATED_V13
+// SKYUI_SA_CONTROLS_LABEL_REDRAW_V6
+
+                struct ControlsActionLabelV6 {
+                    float x;
+                    float y;
+                    const char* text;
+                };
+
+                static ControlsActionLabelV6 controlsLabelsV6[64] = {};
+                static unsigned int controlsLabelCountV6 = 0;
+
+                const uint8_t expectedActionPrintV6[] = {
+                    0xE8, 0x2A, 0xAC, 0x19, 0x00
+                };
+
+                auto captureControlsActionLabelV6 = [](
+                    float x, float y, const char* text
+                ) {
+                    // SKYUI_HIDE_NATIVE_CONTROLS_BACK_V1
+                    // Suppress the visual BACK action label, not its native
+                    // selection/input handler. Other action labels are untouched.
+                    if (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS && text) {
+                        std::string actionName(text);
+                        const size_t first = actionName.find_first_not_of(" \t\r\n");
+                        if (first != std::string::npos) {
+                            const size_t last = actionName.find_last_not_of(" \t\r\n");
+                            actionName = actionName.substr(first, last - first + 1);
+                            for (char& ch : actionName) {
+                                if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
+                            }
+                            if (actionName == "BACK") return;
+                        }
+                    }
+                    if (text && controlsLabelCountV6 < 64) {
+                        auto& label = controlsLabelsV6[controlsLabelCountV6++];
+                        label.x = x;
+                        label.y = y;
+                        label.text = text;
+                    }
+
+                    // V10: outline normal action-name text as well.
+                    CFont::SetEdge(2);
+                    CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+                    CFont::PrintString(x, y, text);
+                    // SKYUI_SA_CONTROLS_OUTLINE_V11: retain edge for this controls drawing pass.
+                };
+
+                auto drawControlsSelectedRow = [](
+                    CRect const& rect,
+                    CRGBA const& col
+                ) {
+                    // SKYUI_V27_UNIFORM_ROW_PADDING
+                    // Apply symmetrical vertical inset to the highlight.
+                    // Native row spacing, labels, icons and hit-testing
+                    // remain unchanged.
+                    CRect paddedRect = rect;
+
+                    // SKYUI_V27_EXPANDED_HIGHLIGHT
+                    // Expand equally above and below the native row.
+                    const float verticalPadding = ScaleY(3.0f);
+
+                    paddedRect.top -= verticalPadding;
+                    paddedRect.bottom += verticalPadding;
+
+                    if (paddedRect.bottom <= paddedRect.top) {
+                        paddedRect = rect;
+                    }
+
+                    CSprite2d::DrawRect(
+                        paddedRect,
+                        CRGBA(215, 146, 24, 255)
+                    );
+
+                    const float centerY =
+                        (rect.top + rect.bottom) * 0.5f;
+
+                    int selectedIndex = -1;
+                    float bestDistance = 100000.0f;
+
+                    for (unsigned int i = 0; i < controlsLabelCountV6; ++i) {
+                        float distance = controlsLabelsV6[i].y - centerY;
+                        if (distance < 0.0f)
+                            distance = -distance;
+
+                        if (distance < bestDistance) {
+                            bestDistance = distance;
+                            selectedIndex = static_cast<int>(i);
+                        }
+                    }
+
+                    if (selectedIndex >= 0 && bestDistance <= 18.0f) {
+                        const auto& label = controlsLabelsV6[selectedIndex];
+
+                        // SKYUI_SA_CONTROLS_FONT_V7
+                        // Native GTA SA action-name font style:
+                        // 0x57FA40: push 2
+                        // 0x57FA42: call 0x719490
+                        // SKYUI_SA_CONTROLS_SCALE_V8
+                        // Match native action-label scaling at
+                        // GTA SA 0x57FA1B-0x57FA3B.
+                        CFont::SetScale(
+                            ScaleX(0.4f),
+                            ScaleY(0.6f)
+                        );
+                        CFont::SetFontStyle(2);
+
+                        // SKYUI_SA_CONTROLS_OUTLINE_V9
+                        // Black edge around selected action label.
+                        CFont::SetEdge(2);
+                        CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+                        CFont::SetDropShadowPosition(0);
+
+                        CFont::PrintString(
+                            label.x,
+                            label.y,
+                            label.text
+                        );
+                    }
+
+                    controlsLabelCountV6 = 0;
+                };
+
+                if (memcmp(
+                        (const void*)0x57FAD1,
+                        expectedActionPrintV6,
+                        sizeof(expectedActionPrintV6)) == 0) {
+
+                    plugin::patch::RedirectCall(
+                        0x57FAD1,
+                        LAMBDA(void, __cdecl,
+                               captureControlsActionLabelV6,
+                               float, float, const char*)
+                    );
+                }
+
+                                plugin::patch::RedirectCall(
+                    0x57EAD7,
+                    LAMBDA(
+                        void,
+                        __cdecl,
+                        drawControlsSelectedRow,
+                        CRect const&,
+                        CRGBA const&
+                    )
+                );
+            }
+        }
 
         auto drawTripSkipSprite = [](CSprite2d* sprite, uint32_t, CRect const& rect, CRGBA const& col) SKY_FASTCALL_LAMBDA {
             SkyRenderStateGuard renderState;
