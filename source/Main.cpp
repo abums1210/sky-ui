@@ -186,6 +186,7 @@ public:
         ReloadGalleryDeleteCursorSettings();
 
         ReloadGalleryTopRowSettings();
+        ReloadGalleryPositionSettings();
         ReloadGalleryDeleteCursorSettings();
         lastWrite = info.ftLastWriteTime;
         lastSize = info.nFileSizeLow;
@@ -435,6 +436,255 @@ public:
 #endif
 
     static inline bool modLoader = false;
+#ifdef GTASA
+    // SKYUI_NATIVE_DELETE_PAGE_V593: navigation-only test using ModLoader's
+    // existing shared page table. We NEVER create or re-patch the GTA table.
+#pragma pack(push, 1)
+    struct SkyNativeMenuControllerBlock {
+        uint32_t version;
+        HANDLE heap;
+        uint32_t dataSize;
+        void* data;
+    };
+    struct SkyNativeSharedMenuBlock {
+        uint8_t beforeMenu[108]; // ModLoader SharedData fields before menuExtender
+        CMenuScreen* pages;
+        int16_t usedPages;
+        int16_t usedActions;
+        int16_t usedTypes;
+        int16_t reserved;
+        int32_t reserved2[2];
+    };
+#pragma pack(pop)
+    static_assert(sizeof(void*) == 4, "SA 1.0 US Win32 only");
+    static_assert(sizeof(CMenuScreen) == 0xE2, "Native menu layout must match ModLoader");
+    static_assert(sizeof(SkyNativeMenuControllerBlock) == 16, "Controller block layout mismatch");
+    static_assert(sizeof(SkyNativeSharedMenuBlock) == 128, "ModLoader shared data layout mismatch");
+
+    static inline int32_t skyNativeDeleteTestPageId = -1;
+    // SKYUI_NATIVE_DELETE_V598: preceding native scope-choice page.
+    static inline int32_t skyNativeDeleteChoicePageId = -1;
+    // SKYUI_CAMERA_NATIVE_SUCCESS_V202
+    static inline int32_t skyNativeCameraSuccessPageId = -1;
+    // SKYUI_GALLERY_REMOVED_SUCCESS_V205
+    static inline int32_t skyNativePhotoRemovedPageId = -1;
+
+    // Opens only an EXISTING shared memory object; no new mapping/heap/table.
+    // The table is game/ModLoader-owned and persists after UnmapViewOfFile.
+    static inline bool TryRegisterNativeDeleteTestPage() {
+        if (skyNativeDeleteTestPageId >= 0)
+            return true;
+        if (!modLoader)
+            return false;
+
+        HANDLE handle = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "GTA_PLUGIN_SDK");
+        if (!handle)
+            return false;
+
+        void* view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+        if (!view) {
+            CloseHandle(handle);
+            return false;
+        }
+
+        bool success = false;
+        const auto* controller = reinterpret_cast<const SkyNativeMenuControllerBlock*>(view);
+        if (controller->version == 1 &&
+            controller->data != nullptr &&
+            controller->dataSize >= sizeof(SkyNativeSharedMenuBlock)) {
+
+            auto* shared = reinterpret_cast<SkyNativeSharedMenuBlock*>(controller->data);
+            const auto* liveTable = *reinterpret_cast<CMenuScreen**>(0x576B38);
+
+            // ModLoader's registry must already own the patched live table.
+            if (shared->pages && shared->pages == liveTable &&
+                shared->usedPages >= 47 && shared->usedPages < 126) {
+
+                // SKYUI_NATIVE_QUIT_CLONE_V594: borrow the full, native Quit Game
+                // page layout; never overwrite the original game page.
+                // Navigation-only milestone: keep original native text temporarily.
+                const int32_t newId = shared->usedPages;
+                auto* page = &shared->pages[newId];
+                *page = shared->pages[MENUPAGE_EXIT];
+                page->m_nPreviousPage = MENUPAGE_GALLERY;
+                page->m_nParentEntry = 0;
+
+                // IMPORTANT: Replace all copied actions before exposing the page.
+                // No copied Quit Game action is permitted to run in our page.
+                int noCount = 0, yesCount = 0;
+                int noRow = -1, yesRow = -1;
+                for (int i = 0; i < NUM_ENTRIES; ++i) {
+                    auto& entry = page->m_aEntries[i];
+                    const bool isNo = strcmp(entry.m_EntryName, "FEM_NO") == 0;
+                    const bool isYes = strcmp(entry.m_EntryName, "FEM_YES") == 0;
+                    // SKYUI_NATIVE_DELETE_V597: hide ONLY the cloned question
+                    // entry; render it as a non-interactive subtitle below.
+                    if (strcmp(entry.m_EntryName, "FEQ_SRE") == 0) {
+                        // SKYUI_NATIVE_DELETE_V5910_FINAL
+                        // Keep the native non-selectable question entry.
+                        entry.m_nAction = 1;
+                        continue;
+                    }
+                    if (isNo) { ++noCount; noRow = i; }
+                    if (isYes) { ++yesCount; yesRow = i; }
+                    entry.m_nAction = 0;
+                    entry.m_nTargetMenu = MENUPAGE_GALLERY;
+                    if (isNo || isYes) {
+                        entry.m_nAction = 5; // native screen switch; NO deletion
+                        entry.m_nSaveSlot = 11;
+                    }
+                }
+                // Fail closed if the game uses unexpected quit-page entries.
+                // Do not register an incomplete or incorrectly mapped page.
+                if (noCount != 1 || yesCount != 1) {
+                    memset(page, 0, sizeof(*page));
+                    UnmapViewOfFile(view);
+                    CloseHandle(handle);
+                    return false;
+                }
+
+                // SKYUI_NATIVE_DELETE_V598: page 1 chooses deletion scope;
+                // page 2 confirms it. Both are native ModLoader pages.
+                const int32_t choiceId = newId + 1;
+                auto* choice = &shared->pages[choiceId];
+                *choice = *page;
+                choice->m_nPreviousPage = MENUPAGE_GALLERY;
+                choice->m_nParentEntry = 0;
+                page->m_nPreviousPage = choiceId;
+                for (int i = 0; i < NUM_ENTRIES; ++i) {
+                    auto& e = choice->m_aEntries[i];
+                    if (i == noRow) {
+                        strcpy_s(e.m_EntryName, sizeof(e.m_EntryName), "SK_DONE");
+                        e.m_nTargetMenu = newId;
+                    } else if (i == yesRow) {
+                        strcpy_s(e.m_EntryName, sizeof(e.m_EntryName), "SK_DALL");
+                        e.m_nTargetMenu = newId;
+                    }
+                    // The confirmation NO goes back to options;
+                    // YES goes back to Gallery and is processed safely after.
+                    if (i == noRow) page->m_aEntries[i].m_nTargetMenu = choiceId;
+                }
+                shared->usedPages = static_cast<int16_t>(newId + 2);
+                skyNativeDeleteNoRow = noRow;
+                skyNativeDeleteYesRow = yesRow;
+                skyNativeDeleteChoicePageId = choiceId;
+                skyNativeDeleteTestPageId = newId;
+                success = true;
+            }
+        }
+        UnmapViewOfFile(view);
+        CloseHandle(handle);
+        return success;
+    }
+
+    // SKYUI_CAMERA_NATIVE_SUCCESS_V202: allocate a real ModLoader-owned native page.
+    // Clone the already sanitized Delete-confirmation page, never Quit Game actions.
+    static inline bool TryRegisterNativeCameraSuccessPage() {
+        if (skyNativeCameraSuccessPageId >= 0) return true;
+        if (!modLoader || !TryRegisterNativeDeleteTestPage()) return false;
+        HANDLE handle = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "GTA_PLUGIN_SDK");
+        if (!handle) return false;
+        void* view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+        if (!view) { CloseHandle(handle); return false; }
+        bool ok = false;
+        const auto* ctrl = reinterpret_cast<const SkyNativeMenuControllerBlock*>(view);
+        if (ctrl->version == 1 && ctrl->data && ctrl->dataSize >= sizeof(SkyNativeSharedMenuBlock)) {
+            auto* shared = reinterpret_cast<SkyNativeSharedMenuBlock*>(ctrl->data);
+            auto* live = *reinterpret_cast<CMenuScreen**>(0x576B38);
+            if (shared->pages && shared->pages == live && shared->usedPages >= 49 &&
+                shared->usedPages < 126 && skyNativeDeleteTestPageId >= 0) {
+                const int id = shared->usedPages;
+                auto* dest = &shared->pages[id];
+                *dest = shared->pages[skyNativeDeleteTestPageId];
+                dest->m_nPreviousPage = MENUPAGE_GALLERY;
+                dest->m_nParentEntry = 0;
+                int okCount = 0;
+                for (int i = 0; i < NUM_ENTRIES; ++i) {
+                    auto& e = dest->m_aEntries[i];
+                    if (strcmp(e.m_EntryName, "FEM_YES") == 0) {
+                        strcpy_s(e.m_EntryName, sizeof(e.m_EntryName), "SK_COK");
+                        e.m_nAction = 5; // inert native switch to this same page; SkyUI handles OK.
+                        e.m_nTargetMenu = id;
+                        ++okCount;
+                    } else if (strcmp(e.m_EntryName, "FEQ_SRE") == 0) {
+                        e.m_nAction = 1; // informational native question row
+                    } else {
+                        e.m_EntryName[0] = '\0';
+                        e.m_nAction = 0;
+                    }
+                }
+                if (okCount == 1) {
+                    shared->usedPages = static_cast<int16_t>(id + 1);
+                    skyNativeCameraSuccessPageId = id;
+                    ok = true;
+                } else {
+                    memset(dest, 0, sizeof(*dest));
+                }
+            }
+        }
+        UnmapViewOfFile(view);
+        CloseHandle(handle);
+        return ok;
+    }
+    static inline bool IsNativeCameraSuccessPage(const CMenuManager* menu) {
+        return menu && skyNativeCameraSuccessPageId >= 0 &&
+            menu->m_nCurrentMenuPage == skyNativeCameraSuccessPageId;
+    }
+
+    // SKYUI_GALLERY_REMOVED_SUCCESS_V205: clone the WORKING camera success page.
+    static inline bool TryRegisterNativePhotoRemovedPage() {
+        if (skyNativePhotoRemovedPageId >= 0) return true;
+        if (!modLoader || !TryRegisterNativeCameraSuccessPage()) return false;
+        HANDLE handle = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "GTA_PLUGIN_SDK");
+        if (!handle) return false;
+        void* view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+        if (!view) { CloseHandle(handle); return false; }
+        bool ok = false;
+        const auto* ctrl = reinterpret_cast<const SkyNativeMenuControllerBlock*>(view);
+        if (ctrl->version == 1 && ctrl->data && ctrl->dataSize >= sizeof(SkyNativeSharedMenuBlock)) {
+            auto* shared = reinterpret_cast<SkyNativeSharedMenuBlock*>(ctrl->data);
+            auto* live = *reinterpret_cast<CMenuScreen**>(0x576B38);
+            if (shared->pages && shared->pages == live && shared->usedPages >= 50 &&
+                shared->usedPages < 126 && skyNativeCameraSuccessPageId >= 0) {
+                const int id = shared->usedPages;
+                auto* dest = &shared->pages[id];
+                *dest = shared->pages[skyNativeCameraSuccessPageId];
+                dest->m_nPreviousPage = MENUPAGE_GALLERY;
+                dest->m_nParentEntry = 0;
+                int count = 0;
+                for (int i = 0; i < NUM_ENTRIES; ++i) {
+                    auto& e = dest->m_aEntries[i];
+                    if (strcmp(e.m_EntryName, "SK_COK") == 0) {
+                        strcpy_s(e.m_EntryName, sizeof(e.m_EntryName), "SK_ROK");
+                        e.m_nAction = 5;
+                        e.m_nTargetMenu = id;
+                        ++count;
+                    }
+                }
+                if (count == 1) {
+                    shared->usedPages = static_cast<int16_t>(id + 1);
+                    skyNativePhotoRemovedPageId = id;
+                    ok = true;
+                } else memset(dest, 0, sizeof(*dest));
+            }
+        }
+        UnmapViewOfFile(view);
+        CloseHandle(handle);
+        return ok;
+    }
+    static inline bool IsNativePhotoRemovedPage(const CMenuManager* menu) {
+        return menu && skyNativePhotoRemovedPageId >= 0 &&
+            menu->m_nCurrentMenuPage == skyNativePhotoRemovedPageId;
+    }
+
+    static inline bool NativeDeleteTestEnabled() {
+        return !skyMenuOptions.path.empty() &&
+            GetPrivateProfileIntA("GALLERY_DELETE", "native_page_test", 0,
+                                  skyMenuOptions.path.c_str()) == 1;
+    }
+
+
+#endif
 
 #ifdef GTASA
     // Tracks ModLoader sessions opened from GAME through SkyUI F1.
@@ -648,6 +898,95 @@ static inline bool modLoaderTabHitboxesValid = false;
 // false = 3x2 thumbnail browser
 // true  = full-size selected photograph
 static inline bool galleryFullView = false;
+// SKYUI_GALLERY_FULLVIEW2_V206: standalone interactive photo-view state.
+static inline bool galleryFullView2 = false;
+// SKYUI_GALLERY_POSITION_CONFIG_V210
+// Default offsets are zero: retain the proven V2.0.9 layout.
+static inline float savePhotoQuestionX = 0.0f;
+static inline float savePhotoQuestionY = 0.0f;
+static inline float savePhotoYesX = 0.0f;
+static inline float savePhotoYesY = 0.0f;
+static inline float savePhotoNoX = 0.0f;
+static inline float savePhotoNoY = 0.0f;
+static inline float fullView2LeftX = 0.0f;
+static inline float fullView2LeftY = 0.0f;
+static inline float fullView2CenterX = 0.0f;
+static inline float fullView2CenterY = 0.0f;
+static inline float fullView2RightX = 0.0f;
+static inline float fullView2RightY = 0.0f;
+static inline float fullView2RowSpacing = 0.0f;
+
+static inline void ReloadGalleryPositionSettings() {
+    if (skyMenuOptions.path.empty()) return;
+    const char* ini = skyMenuOptions.path.c_str();
+    auto read = [ini](const char* section, const char* key, float fallback) -> float {
+        char buf[64] = {};
+        GetPrivateProfileStringA(section, key, "", buf, sizeof(buf), ini);
+        if (!buf[0]) return fallback;
+        char* end = nullptr;
+        const float parsed = std::strtof(buf, &end);
+        if (end == buf || *end != '\0' || !(parsed >= -500.0f && parsed <= 500.0f))
+            return fallback;
+        return parsed;
+    };
+    savePhotoQuestionX = read("SAVE_PHOTO_LAYOUT", "question_offset_x", 0.0f);
+    savePhotoQuestionY = read("SAVE_PHOTO_LAYOUT", "question_offset_y", 0.0f);
+    savePhotoYesX = read("SAVE_PHOTO_LAYOUT", "yes_offset_x", 0.0f);
+    savePhotoYesY = read("SAVE_PHOTO_LAYOUT", "yes_offset_y", 0.0f);
+    savePhotoNoX = read("SAVE_PHOTO_LAYOUT", "no_offset_x", 0.0f);
+    savePhotoNoY = read("SAVE_PHOTO_LAYOUT", "no_offset_y", 0.0f);
+    fullView2LeftX = read("GALLERY_FULLVIEW2_LAYOUT", "left_offset_x", 0.0f);
+    fullView2LeftY = read("GALLERY_FULLVIEW2_LAYOUT", "left_offset_y", 0.0f);
+    fullView2CenterX = read("GALLERY_FULLVIEW2_LAYOUT", "center_offset_x", 0.0f);
+    fullView2CenterY = read("GALLERY_FULLVIEW2_LAYOUT", "center_offset_y", 0.0f);
+    fullView2RightX = read("GALLERY_FULLVIEW2_LAYOUT", "right_offset_x", 0.0f);
+    fullView2RightY = read("GALLERY_FULLVIEW2_LAYOUT", "right_offset_y", 0.0f);
+    fullView2RowSpacing = read("GALLERY_FULLVIEW2_LAYOUT", "row_spacing_adjust", 0.0f);
+}
+
+
+// SKYUI_CAMERA_PREVIEW_CAPTURE_V13
+// A completed camera save queues a preview request.
+// Never open the GTA frontend inside the photo-save callback.
+static inline bool cameraPreviewPending = false;
+// SKYUI_CAMERA_PREVIEW_PAGE_V14
+static inline bool cameraPreviewActive = false;
+// SKYUI_CAMERA_SAVE_SUCCESS_V20
+static inline bool cameraPreviewSaveSuccessActive = false;
+
+// SKYUI_CAMERA_PREVIEW_AUTO_V15
+static inline bool cameraPreviewStartupRequested = false;
+static inline bool cameraPreviewOpenedFrontend = false;
+static inline std::filesystem::path cameraPreviewPendingPath;
+
+// SKYUI_CAMERA_SAVE_CONFIRM_V19
+static inline std::filesystem::path cameraSaveConfirmPath;
+
+// SKYUI_CAMERA_CAPTURE_TRACE_V16
+static inline void CameraPreviewTrace(const char* stage) {
+    char tempDir[MAX_PATH] = {};
+    const DWORD length = GetTempPathA(MAX_PATH, tempDir);
+    if (!length || length >= MAX_PATH) return;
+
+    const std::string logPath =
+        std::string(tempDir) + "SkyUI_CameraCapture_V16.log";
+
+    FILE* f = nullptr;
+    if (fopen_s(&f, logPath.c_str(), "a") != 0 || !f)
+        return;
+
+    std::fprintf(f,
+        "tick=%lu stage=%s pending=%d active=%d requested=%d menu=%d path=%s\n",
+        static_cast<unsigned long>(GetTickCount()),
+        stage ? stage : "unknown",
+        cameraPreviewPending ? 1 : 0,
+        cameraPreviewActive ? 1 : 0,
+        cameraPreviewStartupRequested ? 1 : 0,
+        FrontEndMenuManager.m_bMenuActive ? 1 : 0,
+        cameraPreviewPendingPath.string().c_str());
+
+    std::fclose(f);
+}
     // SKYUI_GALLERY_DELETE_CONFIRM_V1: modal remains on the Gallery page.
     static inline bool galleryDeleteConfirmActive = false;
     static inline bool galleryDeleteChoiceYes = false;
@@ -657,6 +996,66 @@ static inline bool galleryFullView = false;
 #endif
 
     static inline SkyPrivateText textLoader = {};
+#ifdef GTASA
+    // SKYUI_NATIVE_DELETE_V598: all strings are page scoped, including native rows.
+    // Both pages use GTA's native text/font system, not a custom modal.
+    static inline int skyNativeDeleteScope = 0; // 0 one photo, 1 all photographs
+    static inline const plugin::char_t* NativeDeletePageText(const char* key) {
+        if (!key) return nullptr;
+        if (skyNativePhotoRemovedPageId >= 0 &&
+            FrontEndMenuManager.m_nCurrentMenuPage == skyNativePhotoRemovedPageId) {
+            if (strcmp(key, "FEP_QUI") == 0) return "Gallery";
+            if (strcmp(key, "FEQ_SRE") == 0)
+                return "Photo removed successfully. Select OK to continue.";
+            if (strcmp(key, "SK_ROK") == 0) return "OK";
+            return nullptr;
+        }
+        if (skyNativeCameraSuccessPageId >= 0 &&
+            FrontEndMenuManager.m_nCurrentMenuPage == skyNativeCameraSuccessPageId) {
+            if (strcmp(key, "FEP_QUI") == 0) return "Gallery";
+            if (strcmp(key, "FEQ_SRE") == 0)
+                return "Save Successful. Select OK to continue.";
+            if (strcmp(key, "SK_COK") == 0) return "OK";
+            return nullptr;
+        }
+        if (skyNativeDeleteTestPageId < 0) return nullptr;
+        const int page = FrontEndMenuManager.m_nCurrentMenuPage;
+        if (page != skyNativeDeleteTestPageId &&
+            page != skyNativeDeleteChoicePageId) return nullptr;
+        if (strcmp(key, "FEP_QUI") == 0) return "Delete Photo";
+        if (strcmp(key, "SK_DONE") == 0) return "ONE PHOTO";
+        if (strcmp(key, "SK_DALL") == 0) return "ALL PHOTOS";
+        if (strcmp(key, "FEQ_SRE") == 0) {
+            if (page == skyNativeDeleteChoicePageId)
+                return "Do you wish to delete one photograph or all photographs from your Gallery?";
+            return skyNativeDeleteScope == 1
+                ? "Are you sure you wish to delete all photographs?"
+                : "Are you sure you wish to delete this photograph?";
+        }
+        return nullptr;
+    }
+    // Capture only deliberate YES confirmation; BACK/NO can never delete.
+    static inline bool skyNativeDeleteYesPressed = false;
+    // SKYUI_NATIVE_DELETE_V596: the question is informational; NO and YES
+    // are the only selectable native entries, for mouse, keyboard and pad.
+    static inline int skyNativeDeleteNoRow = -1;
+    static inline int skyNativeDeleteYesRow = -1;
+    static inline bool IsNativeDeletePage(const CMenuManager* menu) {
+        return menu && skyNativeDeleteTestPageId >= 0 &&
+            (menu->m_nCurrentMenuPage == skyNativeDeleteTestPageId ||
+             menu->m_nCurrentMenuPage == skyNativeDeleteChoicePageId);
+    }
+    static inline void ClampNativeDeleteSelection(CMenuManager* menu) {
+        if (!IsNativeDeletePage(menu) || skyNativeDeleteNoRow < 0 ||
+            skyNativeDeleteYesRow < 0) return;
+        const int row = menu->m_nCurrentMenuEntry;
+        if (row != skyNativeDeleteNoRow && row != skyNativeDeleteYesRow) {
+            // Only NO and YES are interactive. Default to NO.
+            menu->m_nCurrentMenuEntry = skyNativeDeleteNoRow;
+            menu->m_nHoverOption = skyNativeDeleteNoRow;
+        }
+    }
+#endif
 
     static inline SkyPrivateSprites frontendSprites = {};
 #ifdef GTASA
@@ -677,6 +1076,8 @@ static inline bool galleryFullView = false;
         PCBTN_DOWN,
         PCBTN_SPACE,
         PCBTN_F5, // SKYUI_GALLERY_HELPER_V34
+        PCBTN_PAGEUP,
+        PCBTN_PAGEDOWN,
         NUM_PC_BTNS
     };
 
@@ -695,20 +1096,17 @@ static inline bool galleryFullView = false;
         "38",
         "40",
         "32",
-        "116" // F5
+        "116", // F5
+        "33",  // Page Up
+        "34"   // Page Down
     };
 
     // SkyUI frontend helper texture from models\fronten_SkyUI.txd.
     static inline bool skyFrontendTxdAvailable = false;
     static inline int32_t skyFrontendTxdSlot = -1;
     static inline CSprite2d skyPs3SelectSprite = {};
-    // SKYUI_GALLERY_NATIVE_DELETE_PAGE_V3: models\fronten1.txd / arrow
-    static inline CSprite2d skyGalleryArrowSprite = {};
-    static inline int32_t skyGalleryArrowTxdSlot = -1;
-    static inline bool skyGalleryArrowReferenced = false;
-    static inline bool skyGalleryArrowAvailable = false;
 
-    // SKYUI_GALLERY_MODAL_LAYOUT_V54 â€” live [GALLERY_DELETE] cursor settings.
+    // SKYUI_GALLERY_MODAL_LAYOUT_V54 Ã¢â‚¬â€ live [GALLERY_DELETE] cursor settings.
     // Coordinates are relative to the active NO/YES line, in SkyUI's scaled units.
     static inline float galleryDeleteCursorOffsetX = 0.0f;
     static inline float galleryDeleteCursorOffsetY = 0.0f;
@@ -933,9 +1331,14 @@ static inline bool galleryFullView = false;
         return (pad->NewState.ButtonCross && !pad->OldState.ButtonCross) || (pad->NewKeyState.extenter && !pad->OldKeyState.extenter) || (pad->NewKeyState.enter && !pad->OldKeyState.enter);
     }
 
+    // SKYUI_GALLERY_V211: START is reserved for global resume, not BACK.
     static inline bool GetEscGamePadOnly() {
+#ifdef GTASA
+        return false;
+#else
         CPad* pad = CPad::GetPad(0);
         return pad->NewState.Start && !pad->OldState.Start;
+#endif
     }
 
     static inline bool GetLMBPressed() {
@@ -1369,12 +1772,42 @@ static inline bool galleryFullView = false;
     }
 
     static inline void EscTab(CMenuManager* _this, bool playSound = true) {
+#ifdef GTASA
+        // SKYUI_GALLERY_FULLVIEW2_V207_BACK
+        // Full View 2 -> Full View 1; the next BACK goes to thumbnails.
+        if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            currentInput == INPUT_STANDARD && galleryFullView2 &&
+            !cameraPreviewActive) {
+            galleryFullView2 = false;
+            galleryFullView = true;
+            ClearInput();
+            return;
+        }
+#endif
         // SKYUI_GALLERY_V3
         // Back from full photograph returns to the thumbnail grid.
         if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
             currentInput == INPUT_STANDARD &&
             galleryFullView) {
+            if (cameraPreviewActive && cameraPreviewOpenedFrontend) {
+                cameraPreviewActive = false;
+                cameraPreviewOpenedFrontend = false;
+                cameraPreviewStartupRequested = false;
+                cameraPreviewPending = false;
+                cameraPreviewPendingPath.clear();
+
+                galleryFullView = false;
+                GalleryShutdown();
+                scanGalleryPhotos = true;
+
+                ChangeState(STATE_CLOSING);
+                ClearInput();
+                return;
+            }
+
+            cameraPreviewActive = false;
             galleryFullView = false;
+            galleryFullView2 = false;
             return;
         }
 #ifdef GTASA
@@ -1958,6 +2391,10 @@ const int count = static_cast<int>(settings.options.size());
         // Private gallery prompts have no native controller-glyph tokens.
         if (key == "SK_GDEL") return "DELETE";
         if (key == "SK_GUD") return "MOVE";
+        // SKYUI_CAMERA_PREVIEW_SPRITES_V1
+        if (key == "SK_GSKB") return "SKIP BACK";
+        if (key == "SK_GSKF") return "SKIP FORWARD";
+        if (key == "SK_GSCR") return "SCROLL";
         const char* gxtKey = key.c_str();
 
         if (key == "FEDS_SE") {
@@ -2177,6 +2614,27 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             return;
         }
 #endif
+        // SKYUI_NATIVE_DELETE_PAGE_V593: native external page owns its own input.
+#ifdef GTASA
+        if (IsNativeCameraSuccessPage(_this) || IsNativePhotoRemovedPage(_this)) {
+            justEnteredTab = false;
+            ClearHelpText();
+            SetHelpText(0, "FE_HLPH"); // SELECT
+            SetHelpText(1, "FE_HLPE"); // BACK (layout aware)
+            return;
+        }
+        if (IsNativeDeletePage(_this)) {
+            // SKYUI_NATIVE_DELETE_V597: standard SkyUI SELECT/BACK/MOVE helpers.
+            justEnteredTab = false;
+            ClearHelpText();
+            SetHelpText(0, "FE_HLPH");
+            SetHelpText(1, "FE_HLPE");
+            SetHelpText(4, "FE_HLPG");
+            return;
+        }
+        // Native return is finalized in onProcess.after, after GTA has
+        // executed the selected action and updated the active page.
+#endif
         if (!KnownMenu(_this)) {
             menuSettings.active = false;
             settingsNavigation.Reset();
@@ -2212,6 +2670,8 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         }
 
         if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            !cameraPreviewActive &&
+            !cameraPreviewStartupRequested &&
             !galleryDeleteConfirmActive &&
             ((CPad::NewKeyState.FKeys[4] && !CPad::OldKeyState.FKeys[4]) ||
              (HasPadInHands() && CPad::GetPad(0)->NewState.ButtonSquare && !CPad::GetPad(0)->OldState.ButtonSquare))) {
@@ -2397,6 +2857,27 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             break;
         case MENUPAGE_GALLERY:
             if (currentInput == INPUT_STANDARD) {
+                if (cameraPreviewActive && !galleryDeleteConfirmActive) {
+                    // V1.9: no Delete, Skip, Scroll or Gallery helpers.
+                    ClearHelpText();
+                    ProcessGallery(_this);
+                    break;
+                }
+
+
+                // SKYUI_GALLERY_FULLVIEW2_V206_HELPERS
+                // Reuse the existing helper renderer and sprites, never custom icons.
+                if (galleryFullView2 && !galleryDeleteConfirmActive && !cameraPreviewActive) {
+                    SetHelpText(0, "SK_GDEL");   // DELETE: x360_back / PC Delete
+                    SetHelpText(1, "FE_HLPE");  // BACK: Y or B / Esc
+                    SetHelpText(2, numGalleryPhotos > 1 ? "SK_GSKB" : std::string());
+                    SetHelpText(3, numGalleryPhotos > 1 ? "SK_GSKF" : std::string());
+                    SetHelpText(4, numGalleryPhotos > 1 ? "SK_GSCR" : std::string());
+                    SetHelpText(5, std::string());
+                    ProcessGallery(_this);
+                    break;
+                }
+
                 // SKYUI_GALLERY_DELETE_CONFIRM_V1
                 SetHelpText(0, "FE_HLPH");  // SELECT: Enter / A / Cross
                 SetHelpText(1, "FE_HLPE");  // BACK: Esc / controller-layout-aware
@@ -2406,7 +2887,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                     SetHelpText(5, std::string());
                 }
                 else {
-                    SetHelpText(2, "SK_GDEL"); // DEL / Back-View
+                    SetHelpText(2, !galleryFullView ? "SK_GDEL" : std::string()); // V211: no DELETE on Full View 1
                     SetHelpText(4, numGalleryPhotos > 1
                         ? "FE_HLPF" : std::string());
                     SetHelpText(5,
@@ -2969,7 +3450,8 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 #elif GTASA
         if (!(_this->m_nCurrentMenuPage == MENUPAGE_MAP &&
               currentInput == INPUT_STANDARD) &&
-            aScreens[_this->m_nCurrentMenuPage].m_ScreenName[0] != '\0') {
+            (IsNativeDeletePage(_this) || IsNativeCameraSuccessPage(_this) || IsNativePhotoRemovedPage(_this) ||
+             (KnownMenu(_this) && aScreens[_this->m_nCurrentMenuPage].m_ScreenName[0] != '\0'))) {
             CFont::SetProportional(true);
             #ifdef GTASA
         CFont::SetBackground(false, false);
@@ -2992,9 +3474,11 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             // SKYUI_GALLERY_V57_HEADER: only the redefine page gets its own heading.
             // Gallery stays Gallery; Delete Photo remains inside its confirmation.
             const plugin::char_t* headerText =
-                _this->m_nCurrentMenuPage == MENUPAGE_REDEFINE_CONTROLS
-                    ? "Redefine Controls"
-                    : textLoader.Get(aScreens[_this->m_nCurrentMenuPage].m_ScreenName);
+                (IsNativeDeletePage(_this) || IsNativeCameraSuccessPage(_this) || IsNativePhotoRemovedPage(_this))
+                    ? NativeDeletePageText("FEP_QUI")
+                    : (_this->m_nCurrentMenuPage == MENUPAGE_REDEFINE_CONTROLS
+                        ? "Redefine Controls"
+                        : textLoader.Get(aScreens[_this->m_nCurrentMenuPage].m_ScreenName));
 
             // SKYUI_V25_HEADER_RENDER
             const auto& cfg = skyMenuOptions.headerLayout;
@@ -3075,6 +3559,9 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
     static inline bool UseVerticalMoveHelper() {
         if (currentInput != INPUT_STANDARD)
             return false;
+#ifdef GTASA
+        if (IsNativeDeletePage(&FrontEndMenuManager)) return true;
+#endif
 
         switch (FrontEndMenuManager.m_nCurrentMenuPage) {
             case MENUPAGE_NEW_GAME:
@@ -3136,6 +3623,8 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
         };
         static const int32_t gallerySaveSprites[] = { PCBTN_F5 };
         static const int32_t galleryDeleteKey[] = { PCBTN_DELETE };
+        static const int32_t cameraSkipBackSprites[] = { PCBTN_PAGEUP };
+        static const int32_t cameraSkipForwardSprites[] = { PCBTN_PAGEDOWN };
 
         static const int32_t deleteSprites[] = {
             PCBTN_ENTER, PCBTN_DELETE
@@ -3146,7 +3635,7 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
         };
 
         static const int32_t moveSprites[] = {
-            PCBTN_LEFT, PCBTN_UP, PCBTN_RIGHT, PCBTN_DOWN
+            PCBTN_UP, PCBTN_DOWN, PCBTN_LEFT, PCBTN_RIGHT
         };
         static const int32_t verticalMoveSprites[] = {
             PCBTN_UP, PCBTN_DOWN
@@ -3200,6 +3689,21 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
             sprites = (!skyMenuOptions.tileGallery || galleryFullView) ? horizontalSprites : moveSprites;
             spriteCount = (!skyMenuOptions.tileGallery || galleryFullView) ? 2 : 4;
             label = "MOVE";
+        }
+        else if (key == "SK_GSKB") {
+            sprites = cameraSkipBackSprites;
+            spriteCount = 1;
+            label = "SKIP BACK";
+        }
+        else if (key == "SK_GSKF") {
+            sprites = cameraSkipForwardSprites;
+            spriteCount = 1;
+            label = "SKIP FORWARD";
+        }
+        else if (key == "SK_GSCR") {
+            sprites = horizontalSprites;
+            spriteCount = 2;
+            label = "SCROLL";
         }
         else if (key == "SK_GDEL") {
             sprites = galleryDeleteKey;
@@ -3279,8 +3783,23 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
         const bool mapScrollHelp =
             FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
             (key == "FE_HLPO" || key == "FE_HLPF");
+                // SKYUI_PC_FOUR_DIRECTION_GAP_V1
+        // Give existing four-sprite PC navigation helpers the Big Map gap.
+        // Controller and two-sprite helpers retain their previous spacing.
+        // SKYUI_PC_NAVIGATION_GAP_V2
+        // Match Big Map spacing for both two- and four-direction PC helpers.
+        // Restrict this to directional sprite arrays, not SELECT or other buttons.
+        const bool pcFourDirectionHelp =
+            !ShowControllerPrompts() &&
+            sprites != nullptr &&
+            (
+                sprites == horizontalSprites ||
+                sprites == verticalMoveSprites ||
+                sprites == moveSprites
+            );
+
         const float iconGap = ScaleX(layout.spriteGap +
-            (mapScrollHelp ? 2.0f : 0.0f));
+            ((mapScrollHelp || pcFourDirectionHelp) ? 2.0f : 0.0f));
         // SKYUI_GALLERY_MOVE_TEXT_GAP_V55: visual gap between navigation icons and MOVE.
         const bool galleryMoveHelp =
             FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
@@ -3397,6 +3916,9 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         key == "FE_HLPF" ||   // Gallery scroll
         key == "FE_HLPM" ||   // Delete
         key == "SK_GDEL" ||   // Gallery dedicated delete
+        key == "SK_GSKB" ||  // Camera SKIP BACK
+        key == "SK_GSKF" ||  // Camera SKIP FORWARD
+        key == "SK_GSCR" ||  // Full View 2 SCROLL
         key == "SK_GUD" ||    // Gallery confirmation Up/Down
 
         key == "FE_HLPW" ||   // Save photo
@@ -3486,7 +4008,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
 
                 // SKYUI_MAP_SCROLL_FOUR_ARROWS_V59: separate left/up/down/right map scroll glyphs.
         static const int32_t scrollSprites[] = {
-            CTRBTN_LEFT, CTRBTN_UP, CTRBTN_DOWN, CTRBTN_RIGHT
+            CTRBTN_UP, CTRBTN_DOWN, CTRBTN_LEFT, CTRBTN_RIGHT
         };
 
         static const int32_t zoomSprites[] = {
@@ -3543,6 +4065,8 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         static const int32_t controllerDeleteSprites[] = {
             CTRBTN_A
         };
+        static const int32_t cameraSkipBackSprites[] = { CTRBTN_L1 };
+        static const int32_t cameraSkipForwardSprites[] = { CTRBTN_R1 };
 
         /*
          * MOVE / NAVIGATION
@@ -3572,6 +4096,22 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             helperSprites = verticalMoveSprites;
             spriteCount = 2;
             label = "MOVE";
+        }
+        else if (key == "SK_GSKB") {
+            helperSprites = cameraSkipBackSprites;
+            spriteCount = 1;
+            label = "SKIP BACK";
+        }
+        else if (key == "SK_GSKF") {
+            helperSprites = cameraSkipForwardSprites;
+            spriteCount = 1;
+            label = "SKIP FORWARD";
+        }
+        else if (key == "SK_GSCR") {
+            static const int32_t galleryScrollSprite[] = { CTRBTN_DLR };
+            helperSprites = galleryScrollSprite;
+            spriteCount = 1;
+            label = "SCROLL";
         }
         else if (key == "FE_HLPO") {
             helperSprites = scrollSprites;
@@ -3994,6 +4534,28 @@ static inline void DrawHelpText(CMenuManager* _this) {
                     skyMenuOptions.bigMapRowSpacing * mapRows[i] +
                     columnOffsetY
                 );
+            }
+            else if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+                     galleryFullView2 && currentInput == INPUT_STANDARD) {
+                // SKYUI_GALLERY_FULLVIEW2_V206_COLUMNS: left 0/1, center 2/3, right 4.
+                const bool middle = i == 2 || i == 3;
+                orientRight = i == 4;
+                x = middle ? SCREEN_WIDTH * 0.5f - ScaleX(78.0f) :
+                    orientRight ? SCREEN_WIDTH - ScaleX(skyMenuOptions.helperRightMargin) :
+                    ScaleX(skyMenuOptions.helperLeftX);
+                y = ScaleY(skyMenuOptions.helperStartY +
+                    (spacing + fullView2RowSpacing) * ((i == 1 || i == 3) ? 1.0f : 0.0f));
+                // V210: adjust complete helper groups without altering sprites/fonts.
+                if (middle) {
+                    x += ScaleX(fullView2CenterX);
+                    y += ScaleY(fullView2CenterY);
+                } else if (orientRight) {
+                    x += ScaleX(fullView2RightX);
+                    y += ScaleY(fullView2RightY);
+                } else {
+                    x += ScaleX(fullView2LeftX);
+                    y += ScaleY(fullView2LeftY);
+                }
             }
             else {
                 // Preserve original layout on every other page.
@@ -5290,16 +5852,51 @@ static inline void DrawHelpText(CMenuManager* _this) {
                     && !skySaveTab
 #endif
                 ) {
+#ifdef GTASA
+                    if (IsNativeDeletePage(_this)) {
+                        // A tab change can never authorize deletion.
+                        galleryDeleteTargetPath.clear();
+                        skyNativeDeleteYesPressed = false;
+                    }
+#endif
+#ifdef GTASA
+                    if (IsNativeDeletePage(_this) || IsNativeCameraSuccessPage(_this) || IsNativePhotoRemovedPage(_this)) {
+                        // SKYUI_CAMERA_NATIVE_SUCCESS_V203: footer tabs may navigate.
+                        if (IsNativeCameraSuccessPage(_this)) {
+                            cameraPreviewSaveSuccessActive = false;
+                            cameraPreviewActive = false;
+                            cameraPreviewPending = false;
+                            cameraPreviewStartupRequested = false;
+                            cameraPreviewOpenedFrontend = false;
+                            cameraPreviewPendingPath.clear();
+                            cameraSaveConfirmPath.clear();
+                        }
+                        EnterTab(_this, i, true);
+                    } else
+#endif
                     SwitchTab(_this, i);
                 }
             }
 
             // Clicking the already-selected tab should enter its page too.
-            if (hover == 2 && wasSelectedTab && currentInput == INPUT_TAB
+            if (hover == 2 && wasSelectedTab && (currentInput == INPUT_TAB
+#ifdef GTASA
+                 || IsNativeDeletePage(_this) || IsNativeCameraSuccessPage(_this) || IsNativePhotoRemovedPage(_this)
+#endif
+                )
 #ifdef GTASA
                 && !skySaveTab
 #endif
             ) {
+                if (IsNativeCameraSuccessPage(_this)) {
+                    cameraPreviewSaveSuccessActive = false;
+                    cameraPreviewActive = false;
+                    cameraPreviewPending = false;
+                    cameraPreviewStartupRequested = false;
+                    cameraPreviewOpenedFrontend = false;
+                    cameraPreviewPendingPath.clear();
+                    cameraSaveConfirmPath.clear();
+                }
                 EnterTab(_this, i, true);
             }
 
@@ -5382,7 +5979,19 @@ CFont::SetColor(c);
     }
 
     static inline void DrawFront(CMenuManager* _this) {
+#ifdef GTASA
+        // Dedicated Save Photo confirmation owns the visible UI.
+        if (cameraPreviewActive && !IsNativeCameraSuccessPage(_this))
+            return;
+#endif
+#ifdef GTASA
+        // SKYUI_NATIVE_DELETE_V597: external native page may draw the safe
+        // generic SkyUI tabs/helpers; never index aScreens with its page ID.
+        if ((!KnownMenu(_this) && !IsNativeDeletePage(_this) && !IsNativeCameraSuccessPage(_this) && !IsNativePhotoRemovedPage(_this)) ||
+            SCREEN_WIDTH <= 0 || SCREEN_HEIGHT <= 0) return;
+#else
         if (!KnownMenu(_this) || SCREEN_WIDTH <= 0 || SCREEN_HEIGHT <= 0) return;
+#endif
         if (timeToWaitBeforeStateChange == -1)
             return;
 
@@ -5458,12 +6067,23 @@ CFont::SetColor(c);
 #endif
 
 #if defined(GTASA) || defined(GTA3)
-        DrawHeader(_this);
+#ifdef GTASA
+        // Native page header is already drawn by onDrawStandardMenu.after.
+        if (!IsNativeDeletePage(_this) && !IsNativeCameraSuccessPage(_this) && !IsNativePhotoRemovedPage(_this))
+#endif
+            DrawHeader(_this);
 #endif
 
 #ifdef GTASA
         // Full-screen SA map: keep map help/header, hide normal bottom tabs.
         if (_this->m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD)
+            return;
+        // SKYUI_GALLERY_FULLVIEW2_V208_HIDE_TABS
+        // DrawHelpText and DrawHeader already ran. Hide tabs only in Full View 2.
+        // Keep the existing Full View 2 DELETE/BACK/SKIP/SCROLL helpers.
+        if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            galleryFullView && galleryFullView2 &&
+            currentInput == INPUT_STANDARD && !cameraPreviewActive)
             return;
 #endif
 #ifdef GTASA
@@ -5737,6 +6357,8 @@ CFont::SetScaleForCurrentlanguage(
 
     static inline void InstallPrivateText() {
         auto getText = [](CText*, uint32_t, const char* key) SKY_FASTCALL_LAMBDA -> const plugin::char_t* {
+            if (const auto* nativeDelete = NativeDeletePageText(key))
+                return nativeDelete;
             if (modLoader &&
                 FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MODLOADER &&
                 key) {
@@ -6283,22 +6905,6 @@ CFont::SetScaleForCurrentlanguage(
             }
         }
 
-        // Native GTA SA menu arrow, kept separate from GInput helper sprites.
-        skyGalleryArrowAvailable = false;
-        skyGalleryArrowReferenced = false;
-        skyGalleryArrowTxdSlot = CTxdStore::AddTxdSlot("skyui_gallery_arrow");
-        if (skyGalleryArrowTxdSlot != -1 &&
-            CTxdStore::LoadTxd(skyGalleryArrowTxdSlot,
-                GAME_PATH((char*)"models\\fronten1.txd"))) {
-            CTxdStore::AddRef(skyGalleryArrowTxdSlot);
-            skyGalleryArrowReferenced = true;
-            CTxdStore::PushCurrentTxd();
-            CTxdStore::SetCurrentTxd(skyGalleryArrowTxdSlot);
-            skyGalleryArrowSprite.SetTexture("arrow");
-            skyGalleryArrowAvailable = skyGalleryArrowSprite.m_pTexture != nullptr;
-            CTxdStore::PopCurrentTxd();
-        }
-
         // Optional keyboard/mouse button textures from models\pcbtns.txd.
         // Keep the existing text helpers when the TXD cannot be loaded.
         pcbtnsAvailable = false;
@@ -6457,15 +7063,6 @@ CFont::SetScaleForCurrentlanguage(
 
 #ifdef GTASA
         GalleryShutdown();
-        skyGalleryArrowSprite.Delete();
-        if (skyGalleryArrowTxdSlot != -1) {
-            if (skyGalleryArrowReferenced)
-                CTxdStore::RemoveRef(skyGalleryArrowTxdSlot);
-            CTxdStore::RemoveTxdSlot(skyGalleryArrowTxdSlot);
-            skyGalleryArrowTxdSlot = -1;
-        }
-        skyGalleryArrowAvailable = false;
-        skyGalleryArrowReferenced = false;
 #endif
 
         frontendSprites.Clear();
@@ -6585,20 +7182,42 @@ CFont::SetScaleForCurrentlanguage(
         numGalleryPhotos = 0;
         currentGalleryPhoto = 0;
         galleryFullView = false;
+        galleryFullView2 = false; // V207: avoid stale state after Gallery teardown
         galleryDeleteConfirmActive = false;
         galleryDeleteChoiceYes = false;
         galleryConsumeNativeInputFrame = false;
         galleryDeleteTargetPath.clear();
     }
 
-    static inline void ProcessGalleryDeletePic(CMenuManager*) {
-        if (currentGalleryPhoto < 0 || currentGalleryPhoto >= numGalleryPhotos || GalleryDirectory().empty()) return;
+    static inline bool ProcessGalleryDeletePic(CMenuManager*) {
+        if (currentGalleryPhoto < 0 || currentGalleryPhoto >= numGalleryPhotos || GalleryDirectory().empty()) return false;
         std::error_code ec;
         const auto path = galleryPhotos[currentGalleryPhoto].path;
         const bool removed = std::filesystem::remove(path, ec);
         galleryStatus = ec ? "Could not delete photograph" : removed ? "Photograph deleted" : "Photograph no longer exists";
         scanGalleryPhotos = true;
         galleryDeleteTimer = CTimer::m_snTimeInMillisecondsPauseMode + 500;
+        return !ec && removed;
+    }
+
+    // SKYUI_NATIVE_DELETE_V598: delete only discovered photographs inside
+    // GalleryDirectory(), never arbitrary files outside the Gallery directory.
+    static inline bool ProcessGalleryDeleteAll(CMenuManager*) {
+        const auto galleryDir = GalleryDirectory().lexically_normal();
+        if (galleryDir.empty()) return false;
+        int removed = 0, failed = 0;
+        for (const auto& photo : galleryPhotos) {
+            const auto path = photo.path.lexically_normal();
+            if (path.parent_path() != galleryDir) { ++failed; continue; }
+            std::error_code ec;
+            if (std::filesystem::remove(path, ec)) ++removed;
+            else ++failed;
+        }
+        galleryStatus = std::to_string(removed) + " photographs deleted";
+        if (failed) galleryStatus += "; " + std::to_string(failed) + " not deleted";
+        scanGalleryPhotos = true;
+        galleryDeleteTimer = CTimer::m_snTimeInMillisecondsPauseMode + 500;
+        return removed > 0 && failed == 0;
     }
 
     // SKYUI_GALLERY_CONFIRM_MOUSE_CURSOR_V2
@@ -6616,6 +7235,94 @@ CFont::SetScaleForCurrentlanguage(
     }
 
     static inline void ProcessGallery(CMenuManager* _this) {
+        // SKYUI_CAMERA_SAVE_CONFIRM_V19_INPUT
+        if (cameraPreviewActive) {
+            // SKYUI_CAMERA_SAVE_SUCCESS_V20_INPUT
+            if (cameraPreviewSaveSuccessActive) {
+                galleryConsumeNativeInputFrame = true;
+                if (GetEnter()) {
+                    CameraPreviewTrace("V20_OK_PRESSED");
+                    cameraPreviewSaveSuccessActive = false;
+                    cameraSaveConfirmPath.clear();
+                    EscTab(_this, false); // Existing V1.8 close-to-game logic
+                }
+                return;
+            }
+            galleryConsumeNativeInputFrame = true;
+
+            const bool chooseYes = GetEnter();
+            const bool chooseNo = GetEsc();
+
+            if (!chooseYes && !chooseNo)
+                return;
+
+            if (chooseNo) {
+                std::error_code ec;
+
+                const auto root =
+                    std::filesystem::weakly_canonical(
+                        GalleryDirectory(), ec);
+
+                if (ec) {
+                    CameraPreviewTrace("V19_INVALID_GALLERY_PATH");
+                    galleryStatus = "Could not verify Gallery path";
+                    return;
+                }
+
+                ec.clear();
+                const auto target =
+                    std::filesystem::weakly_canonical(
+                        cameraSaveConfirmPath, ec);
+
+                // Protect all other Gallery photographs.
+                if (ec ||
+                    cameraSaveConfirmPath.empty() ||
+                    target.parent_path() != root ||
+                    target.extension() != ".jpg") {
+                    CameraPreviewTrace("V19_DISCARD_REJECTED");
+                    galleryStatus = "Could not verify captured photograph";
+                    return;
+                }
+
+                ec.clear();
+                const bool removed =
+                    std::filesystem::remove(target, ec);
+
+                if (ec || !removed) {
+                    CameraPreviewTrace("V19_DISCARD_FAILED");
+                    galleryStatus = "Could not discard photograph";
+                    return;
+                }
+
+                CameraPreviewTrace("V19_PHOTO_DISCARDED");
+            }
+            else {
+                CameraPreviewTrace("V19_PHOTO_SAVED");
+                // SKYUI_CAMERA_SAVE_SUCCESS_V20_FLOW
+                cameraPreviewSaveSuccessActive = true;
+                // Native page only when ModLoader's shared page registry is valid.
+                // Fall back to the working V2.0.1 overlay otherwise.
+                if (TryRegisterNativeCameraSuccessPage()) {
+                    currentInput = INPUT_STANDARD;
+                    _this->m_bStandardInput = true;
+                    _this->SwitchToNewScreen(skyNativeCameraSuccessPageId);
+                    _this->m_nCurrentMenuEntry = skyNativeDeleteYesRow;
+                    _this->m_nHoverOption = skyNativeDeleteYesRow;
+                    CameraPreviewTrace("V202_NATIVE_PAGE_OPENED");
+                } else {
+                    CameraPreviewTrace("V202_NATIVE_UNAVAILABLE_FALLBACK");
+                }
+                ClearInput();
+                return; // Keep frontend alive until OK
+            }
+
+            cameraSaveConfirmPath.clear();
+
+            // V1.8 already knows how to close Camera Preview.
+            EscTab(_this, false);
+            return;
+        }
+
         // SKYUI_GALLERY_DELETE_CONFIRM_V1
         galleryConsumeNativeInputFrame = false;
         if (numGalleryPhotos <= 0 ||
@@ -6684,13 +7391,90 @@ CFont::SetScaleForCurrentlanguage(
         const bool deleteKey =
             (pad->NewKeyState.del && !pad->OldKeyState.del) ||
             (pad->NewState.Select && !pad->OldState.Select);
-        if (deleteKey && currentGalleryPhoto >= 0 &&
+        // SKYUI_GALLERY_V211: Full View 1 must never trigger deletion.
+        if (deleteKey && (!galleryFullView || galleryFullView2) &&
+            currentGalleryPhoto >= 0 &&
             currentGalleryPhoto < numGalleryPhotos) {
+            // SKYUI_NATIVE_DELETE_PAGE_V593: opt-in native navigation test.
+            // YES and NO both navigate back, with NO file deletion enabled.
+            if (NativeDeleteTestEnabled() && TryRegisterNativeDeleteTestPage()) {
+                galleryDeleteTargetPath = galleryPhotos[currentGalleryPhoto].path;
+                galleryDeleteConfirmActive = false;
+                galleryDeleteChoiceYes = false;
+                galleryConsumeNativeInputFrame = true;
+                currentInput = INPUT_STANDARD;
+                _this->m_bStandardInput = true;
+                skyNativeDeleteScope = 0;
+                _this->SwitchToNewScreen(skyNativeDeleteChoicePageId);
+                _this->m_nCurrentMenuEntry = skyNativeDeleteNoRow;
+                _this->m_nHoverOption = skyNativeDeleteNoRow;
+                ClearInput();
+                return;
+            }
             galleryDeleteConfirmActive = true;
             galleryDeleteChoiceYes = false;
             galleryDeleteTargetPath = galleryPhotos[currentGalleryPhoto].path;
             galleryConsumeNativeInputFrame = true;
             ClearInput();
+            return;
+        }
+
+        // SKYUI_GALLERY_FULLVIEW2_V206_NAVIGATION
+        if (galleryFullView2 && !cameraPreviewActive) {
+            if (numGalleryPhotos > 1) {
+                const bool skipBack =
+                    (pad->NewKeyState.pgup && !pad->OldKeyState.pgup) ||
+                    (pad->NewState.LeftShoulder1 && !pad->OldState.LeftShoulder1);
+                const bool skipForward =
+                    (pad->NewKeyState.pgdn && !pad->OldKeyState.pgdn) ||
+                    (pad->NewState.RightShoulder1 && !pad->OldState.RightShoulder1);
+                if (skipBack)
+                    currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - (6 % numGalleryPhotos)) % numGalleryPhotos;
+                else if (skipForward)
+                    currentGalleryPhoto = (currentGalleryPhoto + 6) % numGalleryPhotos;
+                else if (GetLeft())
+                    currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - 1) % numGalleryPhotos;
+                else if (GetRight())
+                    currentGalleryPhoto = (currentGalleryPhoto + 1) % numGalleryPhotos;
+            }
+            return;
+        }
+
+        // SKYUI_CAMERA_PREVIEW_V14_NAVIGATION
+        if (cameraPreviewActive) {
+            galleryFullView = true;
+
+            if (numGalleryPhotos > 1) {
+                const bool skipBack =
+                    (pad->NewKeyState.pgup &&
+                     !pad->OldKeyState.pgup) ||
+                    (pad->NewState.LeftShoulder1 &&
+                     !pad->OldState.LeftShoulder1);
+
+                const bool skipForward =
+                    (pad->NewKeyState.pgdn &&
+                     !pad->OldKeyState.pgdn) ||
+                    (pad->NewState.RightShoulder1 &&
+                     !pad->OldState.RightShoulder1);
+
+                if (skipBack) {
+                    currentGalleryPhoto =
+                        (currentGalleryPhoto + numGalleryPhotos - (6 % numGalleryPhotos)) % numGalleryPhotos;
+                }
+                else if (skipForward) {
+                    currentGalleryPhoto =
+                        (currentGalleryPhoto + 6) % numGalleryPhotos;
+                }
+                else if (GetLeft()) {
+                    currentGalleryPhoto =
+                        (currentGalleryPhoto + numGalleryPhotos - 1) %
+                        numGalleryPhotos;
+                }
+                else if (GetRight()) {
+                    currentGalleryPhoto =
+                        (currentGalleryPhoto + 1) % numGalleryPhotos;
+                }
+            }
             return;
         }
 
@@ -6726,15 +7510,23 @@ CFont::SetScaleForCurrentlanguage(
                 else if (pageStart + 6 < numGalleryPhotos)
                     currentGalleryPhoto = std::min(pageStart + 6 + column, numGalleryPhotos - 1);
             }
-            if (GetEnter()) galleryFullView = true;
+            if (GetEnter()) {
+                galleryFullView = true;
+                galleryFullView2 = false; // V207: first SELECT opens Full View 1 only
+                ClearInput();
+            }
         }
         else {
             if (GetLeft())
                 currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - 1) % numGalleryPhotos;
             else if (GetRight())
                 currentGalleryPhoto = (currentGalleryPhoto + 1) % numGalleryPhotos;
-            // SELECT in Full View returns to the selected tile.
-            if (GetEnter()) galleryFullView = false;
+            // SKYUI_GALLERY_FULLVIEW2_V207_ENTER
+            // Second SELECT opens Full View 2, without replacing Full View 1.
+            if (GetEnter()) {
+                galleryFullView2 = true;
+                ClearInput();
+            }
         }
     }
     static inline CRect ScaleImage(float imageWidth, float imageHeight, float targetWidth, float targetHeight, float x, float y) {
@@ -6853,14 +7645,16 @@ CFont::SetScaleForCurrentlanguage(
             galleryDeleteChoiceYes ? activeColor : inactiveColor);
         CFont::PrintString(cx, yesY, TheText.Get("FEM_YES"));
 
-        if (skyGalleryArrowAvailable) {
+        // SKYUI_GALLERY_NATIVE_ARROW_BORROW_V592: no duplicate TXD; borrow the game-owned arrow.
+        auto& galleryArrow = FrontEndMenuManager.FrontEndSprites[MENUSPRITE_ARROW];
+        if (FrontEndMenuManager.m_bTexturesLoaded && galleryArrow.m_pTexture != nullptr) {
             // Base offset was adjusted from V5.3 to sit beside NO/YES;
             // additional XY tuning is live-configurable, no rebuild needed.
             const float arrowLeft = cx - ScaleX(45.0f)
                 + ScaleX(galleryDeleteCursorOffsetX);
             const float arrowTop = activeY + ScaleY(2.0f)
                 + ScaleY(galleryDeleteCursorOffsetY);
-            skyGalleryArrowSprite.Draw(
+            galleryArrow.Draw(
                 CRect(arrowLeft, arrowTop,
                       arrowLeft + ScaleY(galleryDeleteCursorWidth),
                       arrowTop + ScaleY(galleryDeleteCursorHeight)),
@@ -6868,9 +7662,213 @@ CFont::SetScaleForCurrentlanguage(
         }
     }
 
+        // SKYUI_CAMERA_SAVE_CONFIRM_V19_RENDER
+    // SKYUI_CAMERA_SAVE_CONFIRM_V191_ROW_LAYOUT
+    static inline void DrawCameraSaveConfirm() {
+        // SKYUI_CAMERA_SAVE_HELPER_V212_OUTLINE_COLOR_ALIGNMENT
+        // SKYUI_CAMERA_SAVE_HELPER_V209_MATCH_NATIVE
+        if (!cameraPreviewActive || cameraPreviewSaveSuccessActive) return;
+
+        const float cx = SCREEN_WIDTH * 0.5f;
+
+        // V1.9.1: question and both options share the same row.
+        const float actionY = ScaleY(421.0f);
+        const float questionY = actionY + ScaleY(savePhotoQuestionY);
+        const float questionX = cx + ScaleX(savePhotoQuestionX);
+        const float yesY = actionY + ScaleY(savePhotoYesY);
+        const float noY = actionY + ScaleY(savePhotoNoY);
+
+        // Move both action groups outward, preserving symmetry.
+        const float yesX = cx - ScaleX(265.0f) + ScaleX(savePhotoYesX);
+        const float noX  = cx + ScaleX(225.0f) + ScaleX(savePhotoNoX);
+
+        // Match the shared SkyUI helper renderer used by native confirmation pages.
+        const auto& helperLayout = skyMenuOptions.PromptLayout(false);
+        const float spriteW = ScaleY(SKY_HELPER_SPRITE_SIZE) * helperLayout.spriteScaleX;
+        const float spriteH = ScaleY(SKY_HELPER_SPRITE_SIZE) * helperLayout.spriteScaleY;
+        const float textOffset = spriteW + ScaleX(helperLayout.spriteTextGap);
+        // Match the vertical sprite baseline used by native SkyUI helpers.
+        const float yesSpriteY = yesY + ScaleY(1.5f);
+        const float noSpriteY = noY + ScaleY(1.5f);
+
+        const CRGBA white(255, 255, 255, 255);
+        const CRGBA questionColor(255, 255, 255, GetAlpha(255));
+        const CRGBA actionColor(74, 90, 107, GetAlpha(255));
+
+        // Question: preserve the existing Delete-style font.
+        CFont::SetProportional(true);
+        CFont::SetBackground(false, false);
+        CFont::SetOrientation(ALIGN_CENTER);
+        CFont::SetWrapx(SCREEN_WIDTH);
+        CFont::SetRightJustifyWrap(0.0f);
+        CFont::SetDropShadowPosition(1);
+        CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+        CFont::SetEdge(1);
+        CFont::SetFontStyle(FONT_SUBTITLES);
+        CFont::SetScaleForCurrentlanguage(
+            ScaleX(0.54f), ScaleY(0.92f));
+        CFont::SetColor(questionColor);
+
+        CFont::PrintString(
+            questionX,
+            questionY,
+            "Do you wish to save this photograph?");
+
+        // Action labels: same Y position as question.
+        CFont::SetOrientation(ALIGN_LEFT);
+        CFont::SetFontStyle(FONT_MENU);
+        CFont::SetScaleForCurrentlanguage(
+            ScaleX(helperLayout.textScaleX * skyMenuOptions.helpScale),
+            ScaleY(helperLayout.textScaleY * skyMenuOptions.helpScale));
+        CFont::SetDropShadowPosition(1);
+        CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha(255)));
+        CFont::SetEdge(1); // V2.1.2: outlined YES/NO labels
+        CFont::SetColor(actionColor);
+
+        if (ShowControllerPrompts()) {
+            auto& sprites = controllerPlayStationButtons
+                ? ps3btnsSprites
+                : x360btnsSprites;
+
+            const bool available = controllerPlayStationButtons
+                ? ps3btnsAvailable
+                : x360btnsAvailable;
+
+            if (available) {
+                // YES: cross / A for both controller layouts.
+                sprites[CTRBTN_A].Draw(
+                    yesX, yesSpriteY,
+                    spriteW, spriteH, white);
+
+                // NO: triangle / Y for layout 1;
+                //     circle / B for layout 2.
+                const int noSprite =
+                    GetLiveControllerLayout() == 1
+                        ? CTRBTN_Y
+                        : CTRBTN_B;
+
+                sprites[noSprite].Draw(
+                    noX, noSpriteY,
+                    spriteW, spriteH, white);
+            }
+        }
+        else if (pcbtnsAvailable) {
+            pcbtnsSprites[PCBTN_ENTER].Draw(
+                yesX, yesSpriteY,
+                spriteW, spriteH, white);
+
+            pcbtnsSprites[PCBTN_ESCAPE].Draw(
+                noX, noSpriteY,
+                spriteW, spriteH, white);
+        }
+
+        CFont::PrintString(
+            yesX + textOffset,
+            yesY,
+            "YES");
+
+        CFont::PrintString(
+            noX + textOffset,
+            noY,
+            "NO");
+    }
+    // SKYUI_CAMERA_SAVE_SUCCESS_V20_RENDER
+    // SKYUI_CAMERA_SAVE_SUCCESS_V201_RENDER: use real Gallery/Delete typography.
+    static inline void DrawCameraSaveSuccess() {
+        if (!cameraPreviewSaveSuccessActive) return;
+        const float cx = SCREEN_WIDTH * 0.5f;
+        const CRGBA activeColor(172, 203, 241, 255);
+        const CRGBA inactiveColor(74, 90, 107, 255);
+        CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT),
+                            CRGBA(0, 0, 0, 255));
+        CFont::SetProportional(true);
+        CFont::SetBackground(false, false);
+        CFont::SetWrapx(SCREEN_WIDTH);
+        CFont::SetRightJustifyWrap(0.0f);
+        CFont::SetDropShadowPosition(1);
+        CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+        CFont::SetEdge(1);
+
+        // Same Gothic typography as the Delete Photo confirmation.
+        CFont::SetOrientation(ALIGN_LEFT);
+        CFont::SetFontStyle(FONT_GOTHIC);
+        CFont::SetScaleForCurrentlanguage(ScaleX(0.78f), ScaleY(1.38f));
+        CFont::SetColor(activeColor);
+        CFont::PrintString(ScaleX(38.0f), ScaleY(42.0f), "Gallery");
+
+        // Exactly the Delete Photo question's font, scale, outline and color.
+        CFont::SetFontStyle(FONT_SUBTITLES);
+        CFont::SetScaleForCurrentlanguage(ScaleX(0.54f), ScaleY(0.92f));
+        CFont::SetColor(inactiveColor);
+        CFont::PrintString(ScaleX(38.0f), ScaleY(106.0f),
+                           "Save Successful. Select OK to continue.");
+
+        // Native selection arrow, not an A button sprite.
+        const float rowY = ScaleY(284.0f);
+        CFont::SetOrientation(ALIGN_CENTER);
+        CFont::SetFontStyle(FONT_MENU);
+        CFont::SetScaleForCurrentlanguage(ScaleX(0.55f), ScaleY(1.05f));
+        CFont::SetColor(activeColor);
+        CFont::PrintString(cx, rowY, "OK");
+        auto& arrow = FrontEndMenuManager.FrontEndSprites[MENUSPRITE_ARROW];
+        if (FrontEndMenuManager.m_bTexturesLoaded && arrow.m_pTexture) {
+            const float arrowX = cx - ScaleX(53.0f);
+            const float arrowY = rowY + ScaleY(2.0f);
+            arrow.Draw(CRect(arrowX, arrowY, arrowX + ScaleY(22.0f),
+                            arrowY + ScaleY(36.0f)), activeColor);
+        }
+
+        // Only one bottom-left helper: SkyUI SELECT, Xbox A/cross in both layouts.
+        const float helperX = ScaleX(14.0f);
+        const float helperY = SCREEN_HEIGHT - ScaleY(38.0f);
+        const float size = ScaleY(20.0f);
+        const CRGBA white(255, 255, 255, 255);
+        if (ShowControllerPrompts()) {
+            auto& sprites = controllerPlayStationButtons ? ps3btnsSprites : x360btnsSprites;
+            const bool available = controllerPlayStationButtons ? ps3btnsAvailable : x360btnsAvailable;
+            if (available) sprites[CTRBTN_A].Draw(helperX, helperY, size, size, white);
+        } else if (pcbtnsAvailable) {
+            pcbtnsSprites[PCBTN_ENTER].Draw(helperX, helperY, size, size, white);
+        }
+        CFont::SetOrientation(ALIGN_LEFT);
+        CFont::SetFontStyle(FONT_MENU);
+        CFont::SetScaleForCurrentlanguage(ScaleX(0.55f), ScaleY(1.0f));
+        CFont::SetColor(activeColor);
+        CFont::PrintString(helperX + ScaleX(28.0f), helperY, "SELECT");
+    }
     static inline void DrawGallery(CMenuManager* _this) {
         SkyRenderStateGuard renderState;
         ScanGallery(_this);
+
+        // SKYUI_CAMERA_PREVIEW_V14_ACTIVATE
+        if (cameraPreviewPending && numGalleryPhotos > 0) {
+            int found = -1;
+            for (int i = 0; i < numGalleryPhotos; ++i) {
+                if (galleryPhotos[i].path == cameraPreviewPendingPath) {
+                    found = i;
+                    break;
+                }
+            }
+            if (found < 0 && !cameraPreviewPendingPath.empty()) {
+                for (int i = 0; i < numGalleryPhotos; ++i) {
+                    if (galleryPhotos[i].path.filename() ==
+                        cameraPreviewPendingPath.filename()) {
+                        found = i;
+                        break;
+                    }
+                }
+            }
+            if (found >= 0) {
+                currentGalleryPhoto = found;
+                galleryFullView = true;
+                cameraPreviewActive = true;
+                cameraSaveConfirmPath = galleryPhotos[found].path;
+                CameraPreviewTrace("PREVIEW_ACTIVATED");
+                cameraPreviewPending = false;
+                cameraPreviewPendingPath.clear();
+            }
+        }
+
         CFont::SetFontStyle(FONT_MENU);
         CFont::SetOrientation(ALIGN_LEFT);
         CFont::SetScale(ScaleX(0.3f), ScaleY(0.7f));
@@ -8329,9 +9327,12 @@ for (int i = 0; i < 5; ++i) {
 // Match the original 1.3 SA frontend ordering:
         // draw normal SkyUI chrome after the native frontend pass.
         DrawFront(menu);
-
-        if (menu->m_nCurrentMenuPage == MENUPAGE_GALLERY)
-            DrawGallery(menu);
+        // SKYUI_NATIVE_DELETE_V5910_FINAL: question drawn by GTA.
+        if (menu->m_nCurrentMenuPage == MENUPAGE_GALLERY) {
+            if (!cameraPreviewSaveSuccessActive) DrawGallery(menu);
+            DrawCameraSaveConfirm();
+            if (!IsNativeCameraSuccessPage(menu)) DrawCameraSaveSuccess();
+        }
 
         DrawSaModLoaderChrome(menu);
         CFont::DrawFonts();
@@ -8339,6 +9340,46 @@ for (int i = 0; i < 5; ++i) {
         saCursorDraws.clear();
     }
 
+    // SKYUI_NATIVE_QUIT_PRINT_TRACE_V5910
+    // Temporary, read-only observation of the four verified native
+    // DrawStandardMenu -> CFont::PrintString call sites. Does not affect text.
+    static void __cdecl SkyV5910NativePrintTrace(float x, float y, const plugin::char_t* str) {
+        if (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_EXIT && str) {
+            static unsigned int recorded = 0;
+            if (recorded < 160) {
+                // ASCII-safe projection for diagnostic purposes only.
+                char display[160] = {};
+                unsigned int i = 0;
+                for (; i < 159 && str[i]; ++i) {
+                    const unsigned int ch = static_cast<unsigned int>(str[i]);
+                    display[i] = ch >= 32 && ch < 127 ? static_cast<char>(ch) : '?';
+                }
+                display[i] = 0;
+                FILE* f = std::fopen("SkyUI_V5910_NativePrintCalls.log", "a");
+                if (f) {
+                    std::fprintf(f, "page=35 x=%.5f y=%.5f text=%s\n", x, y, display);
+                    std::fclose(f);
+                }
+                ++recorded;
+            }
+        }
+        CFont::PrintString(x, y, str);
+    }
+    static void SkyV5910InstallNativePrintTrace() {
+        // Only replace each call if GTA SA 1.0 US still has its original bytes.
+        // Otherwise leave that site alone (other ASIs may hook it).
+        static const uintptr_t sites[] = {0x579698, 0x579878, 0x57A1FA, 0x57A405};
+        static const unsigned char callBytes[][5] = {
+            {0xE8,0x63,0x10,0x1A,0x00},
+            {0xE8,0x83,0x0E,0x1A,0x00},
+            {0xE8,0x01,0x05,0x1A,0x00},
+            {0xE8,0xF6,0x02,0x1A,0x00}
+        };
+        for (int i = 0; i < 4; ++i) {
+            if (std::memcmp(reinterpret_cast<const void*>(sites[i]), callBytes[i], 5) == 0)
+                plugin::patch::RedirectCall(sites[i], SkyV5910NativePrintTrace);
+        }
+    }
     static void InstallSaFrontend() {
         // IDB: DrawFrontEnd tail-jumps to DrawBackground, E9 27 F4 FF FF.
         const uint8_t expected[] = {0xE9, 0x27, 0xF4, 0xFF, 0xFF};
@@ -8346,6 +9387,7 @@ for (int i = 0; i < 5; ++i) {
             return;
         }
         plugin::patch::RedirectJump(0x57C324, DrawSaFrontend);
+        SkyV5910InstallNativePrintTrace();
         saFrontendInstalled = true;
         InstallSaCursor();
     }
@@ -8360,6 +9402,7 @@ for (int i = 0; i < 5; ++i) {
         skyMenuOptions.Load(PLUGIN_PATH(iniName.c_str()));
         ReloadGalleryDeleteCursorSettings();
         ReloadGalleryTopRowSettings();
+        ReloadGalleryPositionSettings();
 #ifdef GTASA
         TraceSaveTabInput("asi-startup", -1, nullptr);
 #endif
@@ -8679,13 +9722,74 @@ for (int i = 0; i < 5; ++i) {
         if (*reinterpret_cast<const uint8_t*>(0x70539D) == 0xE8 &&
             0x7053A2 + *reinterpret_cast<const int32_t*>(0x70539E) == 0x5D0820) {
             auto savePhoto = [](RwCamera* camera, const char* name) {
+                                // SKYUI_CAMERA_SAVE_PATH_V17
                 std::error_code ec;
-                const auto& directory = GalleryDirectory();
-                if (!directory.empty()) std::filesystem::create_directories(directory, ec);
+                const auto directory = GalleryDirectory();
+
+                if (!directory.empty()) {
+                    std::filesystem::create_directories(directory, ec);
+                    ec.clear();
+                }
+
+                // Preserve GTA's original JPEG writer.
                 plugin::Call<0x5D0820>(camera, name);
-                const auto size = std::filesystem::file_size(name, ec);
-                galleryStatus = !ec && size > 0 ? "Photograph saved" : "Could not save photograph";
+
+                const std::filesystem::path requestedPath =
+                    (name && *name) ? std::filesystem::path(name) :
+                    std::filesystem::path();
+
+                std::filesystem::path resolvedPath;
+                bool saved = false;
+
+                auto checkPhoto = [&](const std::filesystem::path& candidate) {
+                    if (candidate.empty() || saved)
+                        return;
+
+                    ec.clear();
+                    const auto size = std::filesystem::file_size(candidate, ec);
+
+                    const std::string details =
+                        std::string("CHECK path=") + candidate.string() +
+                        " error=" + ec.message() +
+                        " size=" + std::to_string(ec ? 0 : size);
+
+                    CameraPreviewTrace(details.c_str());
+
+                    if (!ec && size > 0) {
+                        saved = true;
+                        resolvedPath = candidate;
+                    }
+                };
+
+                CameraPreviewTrace(
+                    (std::string("PHOTO_NAME=") +
+                     requestedPath.string()).c_str());
+
+                CameraPreviewTrace(
+                    (std::string("GALLERY_DIR=") +
+                     directory.string()).c_str());
+
+                checkPhoto(requestedPath);
+
+                if (!saved && !directory.empty() && !requestedPath.empty()) {
+                    checkPhoto(directory / requestedPath.filename());
+                }
+
+                CameraPreviewTrace(
+                    saved ? "PHOTO_SAVED" : "PHOTO_SAVE_FAILED");
+                galleryStatus = saved
+                    ? "Photograph saved"
+                    : "Could not save photograph";
+
                 scanGalleryPhotos = true;
+
+                // Queue the successfully written photograph.
+                // Frontend transition happens later, outside this callback.
+                if (saved && name && *name) {
+                    cameraPreviewPendingPath = resolvedPath;
+                    cameraPreviewPending = true;
+                    CameraPreviewTrace("PREVIEW_QUEUED");
+                }
             };
             plugin::patch::RedirectCall(0x70539D, LAMBDA(void, __cdecl, savePhoto, RwCamera*, const char*));
         }
@@ -8747,9 +9851,86 @@ for (int i = 0; i < 5; ++i) {
             Shutdown();
         };
 
+                // SKYUI_CAMERA_PREVIEW_V15_GAME_EVENT
+        // Request GTA's native frontend startup outside the photo callback.
+        plugin::Events::gameProcessEvent += []() {
+#ifdef GTASA
+            auto& menu = FrontEndMenuManager;
+
+            if (!cameraPreviewPending ||
+                cameraPreviewActive ||
+                cameraPreviewStartupRequested ||
+                menu.m_bMenuActive ||
+                menu.m_bSaveMenuActive ||
+                menu.m_bGameNotLoaded ||
+                menu.m_bShutDownFrontEndRequested) {
+                return;
+            }
+
+            cameraPreviewStartupRequested = true;
+            cameraPreviewOpenedFrontend = true;
+
+            CameraPreviewTrace("FRONTEND_START_REQUEST");
+            menu.RequestFrontEndStartUp();
+#endif
+        };
         onProcess.before += [](CMenuManager* _this) {
+            // SKYUI_GALLERY_V211_GLOBAL_START_RESUME
+#ifdef GTASA
+            CPad* resumePad = CPad::GetPad(0);
+            if (_this && _this->m_bMenuActive && !_this->m_bGameNotLoaded &&
+                resumePad && resumePad->NewState.Start && !resumePad->OldState.Start) {
+                galleryDeleteConfirmActive = false;
+                galleryDeleteTargetPath.clear();
+                skyNativeDeleteYesPressed = false;
+                cameraPreviewSaveSuccessActive = false;
+                cameraPreviewActive = false;
+                cameraPreviewPending = false;
+                cameraPreviewStartupRequested = false;
+                cameraPreviewOpenedFrontend = false;
+                cameraPreviewPendingPath.clear();
+                cameraSaveConfirmPath.clear();
+                galleryFullView2 = false;
+                galleryFullView = false;
+                saveTabPendingNavigation = -1;
+                saveTabCapturedMouse = -1;
+                saveTabInputBlockedFrame = false;
+                menuSettings.active = false;
+                ChangeState(STATE_CLOSING);
+                _this->RequestFrontEndShutDown();
+                ClearInput();
+                return;
+            }
+#endif
             PollIniHotReload();
 #ifdef GTASA
+            // SKYUI_NATIVE_DELETE_V595: sample the actual native selected row.
+            // Native GTA handles up/down and hover/click navigation itself.
+            skyNativeDeleteYesPressed = false;
+            ClampNativeDeleteSelection(_this);
+            // SKYUI_CAMERA_NATIVE_SUCCESS_V204_MOUSE
+            // External native pages bypass some of SkyUI's normal mouse update.
+            // Restore cursor visibility when the physical mouse moves, before
+            // the native page and SkyUI footer consume the click.
+            if (IsNativeCameraSuccessPage(_this) || IsNativePhotoRemovedPage(_this)) {
+                UpdateMouse(_this);
+            }
+            if (IsNativeDeletePage(_this)) {
+                const CPad* pad = CPad::GetPad(0);
+                const bool pressedConfirm = GetEnter() ||
+                    (pad && !pad->NewMouseControllerState.lmb &&
+                            pad->OldMouseControllerState.lmb);
+                const bool cancel = GetEsc() || GetEscGamePadOnly();
+                const int row = _this->m_nCurrentMenuEntry;
+                if (pressedConfirm && !cancel) {
+                    if (_this->m_nCurrentMenuPage == skyNativeDeleteChoicePageId) {
+                        if (row == skyNativeDeleteNoRow) skyNativeDeleteScope = 0;
+                        if (row == skyNativeDeleteYesRow) skyNativeDeleteScope = 1;
+                    } else if (row == skyNativeDeleteYesRow) {
+                        skyNativeDeleteYesPressed = true;
+                    }
+                }
+            }
             // SKYUI_SAVE_V8_PROCESS_PROBE: checks whether Save uses this hook.
             if (_this->m_nCurrentMenuPage == MENUPAGE_CHOOSE_SAVE_SLOT) {
                 static DWORD lastProcessTrace = 0;
@@ -8945,6 +10126,43 @@ for (int i = 0; i < 5; ++i) {
 
         onProcess.after += [](CMenuManager* _this) {
 #ifdef GTASA
+            ClampNativeDeleteSelection(_this);
+            // SKYUI_NATIVE_DELETE_V595: GTA has already processed NO/YES/BACK.
+            if (skyNativeDeleteTestPageId >= 0 &&
+                _this->m_nPreviousMenuPage == skyNativeDeleteTestPageId &&
+                _this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+                !galleryDeleteTargetPath.empty()) {
+                const bool samePhoto = currentGalleryPhoto >= 0 &&
+                    currentGalleryPhoto < numGalleryPhotos &&
+                    galleryPhotos[currentGalleryPhoto].path == galleryDeleteTargetPath;
+                const bool deleteApproved = skyNativeDeleteYesPressed && samePhoto;
+                const int scope = skyNativeDeleteScope;
+                galleryDeleteTargetPath.clear();
+                skyNativeDeleteYesPressed = false;
+                skyNativeDeleteScope = 0;
+                if (deleteApproved) {
+                    const bool deleted = scope == 1
+                        ? ProcessGalleryDeleteAll(_this)
+                        : ProcessGalleryDeletePic(_this);
+                    // SKYUI_GALLERY_REMOVED_SUCCESS_V205_TRANSITION
+                    if (deleted && TryRegisterNativePhotoRemovedPage()) {
+                        _this->SwitchToNewScreen(skyNativePhotoRemovedPageId);
+                        _this->m_nCurrentMenuEntry = skyNativeDeleteYesRow;
+                        _this->m_nHoverOption = skyNativeDeleteYesRow;
+                    }
+                } else if (!samePhoto) {
+                    galleryStatus = "Photograph selection changed - deletion cancelled";
+                }
+                _this->m_nPreviousMenuPage = MENUPAGE_GALLERY;
+            }
+            if (skyNativeDeleteChoicePageId >= 0 &&
+                _this->m_nPreviousMenuPage == skyNativeDeleteChoicePageId &&
+                _this->m_nCurrentMenuPage == MENUPAGE_GALLERY) {
+                galleryDeleteTargetPath.clear();
+                skyNativeDeleteYesPressed = false;
+                skyNativeDeleteScope = 0;
+                _this->m_nPreviousMenuPage = MENUPAGE_GALLERY;
+            }
             // SKYUI_SAVE_POINTER_RESTORE_V6
             // Never leave native cursor masking active across render frames.
             if (saveTabNativePointerMasked) {
@@ -8977,6 +10195,38 @@ for (int i = 0; i < 5; ++i) {
                 menuActive = false;
                 Clear(_this, false);
             }
+#ifdef GTASA
+            // SKYUI_CAMERA_PREVIEW_LIFECYCLE_V18
+            // SkyUI's Clear() has already initialized the frontend.
+            // Select Gallery only AFTER it finishes resetting the tabs.
+            if (cameraPreviewStartupRequested &&
+                cameraPreviewPending &&
+                menuActive &&
+                _this->m_bMenuActive &&
+                !_this->m_bSaveMenuActive &&
+                !_this->m_bShutDownFrontEndRequested) {
+
+                currentTab = TAB_GAL;
+                currentInput = INPUT_STANDARD;
+                _this->m_bStandardInput = true;
+
+                galleryFullView = true;
+                scanGalleryPhotos = true;
+
+                _this->SwitchToNewScreen(MENUPAGE_GALLERY);
+                _this->m_nCurrentMenuEntry = 0;
+                _this->m_nHoverOption = 0;
+
+                previousMenuPage = _this->m_nCurrentMenuPage;
+                previousMenuEntry = -1;
+                justEnteredTab = true;
+
+                cameraPreviewStartupRequested = false;
+
+                CameraPreviewTrace("V18_GALLERY_SELECTED");
+                ClearInput();
+            }
+#endif
         };
 
 #ifdef GTA3
@@ -8998,6 +10248,8 @@ for (int i = 0; i < 5; ++i) {
             void*,
             const char*
         ) = [](CText* text, void*, const char* key) -> const plugin::char_t* {
+            if (const auto* nativeDelete = NativeDeletePageText(key))
+                return nativeDelete;
 
             if (modLoader &&
                 FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MODLOADER &&
@@ -9245,6 +10497,11 @@ for (int i = 0; i < 5; ++i) {
 
         onDrawStandardMenu.after += [](CMenuManager* _this) {
 #ifdef GTASA
+            // SKYUI_NATIVE_DELETE_V596: reuse SkyUI's actual Gothic header
+            // renderer, including configured color, size and position.
+            if (IsNativeDeletePage(_this) || IsNativeCameraSuccessPage(_this) || IsNativePhotoRemovedPage(_this)) {
+                DrawHeader(_this);
+            }
             if (skyMapViewportActive) {
                 auto dev = (IDirect3DDevice9*)GetD3DDevice();
 
@@ -9277,6 +10534,77 @@ for (int i = 0; i < 5; ++i) {
 #else
         auto userInput = [](CMenuManager* _this, uint32_t) SKY_FASTCALL_LAMBDA {
 #ifdef GTASA
+            // SKYUI_GALLERY_V211: prevent a native YES/NO/OK after global START.
+            if (_this->m_bShutDownFrontEndRequested) return;
+            // SKYUI_GALLERY_REMOVED_SUCCESS_V205_INPUT: same hitbox/mouse as camera OK,
+            // but stay in the frontend and go back to Gallery, never gameplay.
+            if (IsNativePhotoRemovedPage(_this)) {
+                CPad* p = CPad::GetPad(0);
+                const bool click = p && !p->NewMouseControllerState.lmb &&
+                    p->OldMouseControllerState.lmb && _this->m_bShowMouse;
+                const float mx = static_cast<float>(_this->m_nMousePosX);
+                const float my = static_cast<float>(_this->m_nMousePosY);
+                const bool overOk = click &&
+                    mx >= SCREEN_WIDTH * 0.5f - ScaleX(100.0f) &&
+                    mx <= SCREEN_WIDTH * 0.5f + ScaleX(100.0f) &&
+                    my >= ScaleY(225.0f) && my <= ScaleY(290.0f);
+                if (GetEnter() || GetEsc() || GetEscGamePadOnly() || overOk) {
+                    _this->SwitchToNewScreen(MENUPAGE_GALLERY);
+                    currentInput = INPUT_STANDARD;
+                    scanGalleryPhotos = true;
+                    ClearInput();
+                }
+                return;
+            }
+            // SKYUI_CAMERA_NATIVE_SUCCESS_V203: preserve real mouse/footer input.
+            if (IsNativeCameraSuccessPage(_this)) {
+                CPad* p = CPad::GetPad(0);
+                // Native menu processing updates the cursor. The SkyUI footer
+                // consumes its own clicks in DrawOneTab; never close here.
+                const bool click = p && !p->NewMouseControllerState.lmb &&
+                    p->OldMouseControllerState.lmb && _this->m_bShowMouse;
+                const float mx = static_cast<float>(_this->m_nMousePosX);
+                const float my = static_cast<float>(_this->m_nMousePosY);
+                const bool overOk = click &&
+                    mx >= SCREEN_WIDTH * 0.5f - ScaleX(100.0f) &&
+                    mx <= SCREEN_WIDTH * 0.5f + ScaleX(100.0f) &&
+                    my >= ScaleY(225.0f) && my <= ScaleY(290.0f);
+                if (GetEnter() || GetEsc() || GetEscGamePadOnly() || overOk) {
+                    CameraPreviewTrace("V203_NATIVE_OK_OR_BACK");
+                    cameraPreviewSaveSuccessActive = false;
+                    cameraPreviewActive = false;
+                    cameraPreviewPending = false;
+                    cameraPreviewStartupRequested = false;
+                    cameraPreviewOpenedFrontend = false;
+                    cameraPreviewPendingPath.clear();
+                    cameraSaveConfirmPath.clear();
+                    ChangeState(STATE_CLOSING);
+                    _this->RequestFrontEndShutDown();
+                    ClearInput();
+                }
+                return; // only the selected OK or BACK can close the page
+            }
+            // SKYUI_NATIVE_DELETE_V597: dedicated two-row native navigation.
+            // GTA's default external-page selection can get stuck on the
+            // informational question. Keep actual native confirm/back.
+            if (IsNativeDeletePage(_this)) {
+                if (GetUp() || GetDown()) {
+                    const int previous = _this->m_nCurrentMenuEntry;
+                    const int next = previous == skyNativeDeleteYesRow
+                        ? skyNativeDeleteNoRow : skyNativeDeleteYesRow;
+                    _this->m_nCurrentMenuEntry = next;
+                    _this->m_nHoverOption = next;
+                    AudioEngine.ReportFrontendAudioEvent(FE_SOUND_SWITCH, 0.0f, 1.0f);
+                    return;
+                }
+                // Mouse clicks on footer tabs belong to SkyUI DrawOneTab,
+                // not to native NO/YES. Prevent accidental confirmation.
+                if (_this->m_bShowMouse && GetLMB() &&
+                    _this->m_nMousePosY >= ScaleY(398.0f))
+                    return;
+                _this->UserInput();
+                return;
+            }
             // The Gallery confirmation uses native fonts but owns its input.
             // Even on the frame it closes, do not forward Esc/Enter to GTA.
             if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
@@ -10150,34 +11478,3 @@ extern "C" void sky_AddEntryToMenuScreen(uint32_t s, uint32_t e, uint32_t a, con
 extern "C" void sky_SaveOrLoadSettingsCB(void (*cb)(bool)) { return SkyUI::SaveOrLoadSettingsCB(cb); }
 extern "C" void sky_SaveSettings() { return SkyUI::SaveSettings(); }
 #endif
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
