@@ -280,36 +280,6 @@ struct SkyMenuOptions {
             LayoutFloat("menu_tab_scale", "scale_y", 1.10f, 0.50f, 2.00f);
     }
 
-    void ApplyLayoutFrom(const SkyMenuOptions& updated) {
-        headerLayout = updated.headerLayout;
-        modloaderHeaderLayout = updated.modloaderHeaderLayout;
-        helperLayout = updated.helperLayout;
-        bigMapHelperLayout = updated.bigMapHelperLayout;
-
-        bigMapLeftX = updated.bigMapLeftX;
-        bigMapMiddleX = updated.bigMapMiddleX;
-        bigMapRightMargin = updated.bigMapRightMargin;
-        bigMapStartY = updated.bigMapStartY;
-        bigMapRowSpacing = updated.bigMapRowSpacing;
-
-        bigMapLeftOffsetX = updated.bigMapLeftOffsetX;
-        bigMapLeftOffsetY = updated.bigMapLeftOffsetY;
-        bigMapMiddleOffsetX = updated.bigMapMiddleOffsetX;
-        bigMapMiddleOffsetY = updated.bigMapMiddleOffsetY;
-        bigMapRightOffsetX = updated.bigMapRightOffsetX;
-        bigMapRightOffsetY = updated.bigMapRightOffsetY;
-        modConfigLayout = updated.modConfigLayout;
-        helperLeftX = updated.helperLeftX;
-        helperRightMargin = updated.helperRightMargin;
-        helperStartY = updated.helperStartY;
-        helperRowSpacing = updated.helperRowSpacing;
-        modloaderPromptRight = updated.modloaderPromptRight;
-        helpScale = updated.helpScale;
-
-        menuTabScaleEnabled = updated.menuTabScaleEnabled;
-        menuTabHoverScaleX = updated.menuTabHoverScaleX;
-        menuTabHoverScaleY = updated.menuTabHoverScaleY;
-    }
     void Load(const std::string& filename) {
         path = filename;
         // SKYUI_CONTROLS_HELPER_STAGE1_V1; loaded once at startup.

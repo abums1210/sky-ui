@@ -10,6 +10,9 @@ Langue
 [SKCTRL]
 Manette
 
+[SK_CTY]
+Manette
+
 [SK_MODC]
 Configuration des mods
 

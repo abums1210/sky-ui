@@ -10,6 +10,9 @@ Sprache
 [SKCTRL]
 Steuerung
 
+[SK_CTY]
+Gamepad
+
 [SK_MODC]
 Mod-Konfiguration
 

@@ -1,3 +1,5 @@
+// removed: plugin.h already provides safetyhook; the C:/GTA-Modding copy redefined it
+// SKYUI_V242_PRIMARY_ATTACK_KEYBOARD_FIX
 // SKYUI_GALLERY_ANY_FILENAME_V4_FIXED
 #ifdef GTA3
 #define GTA3_MENU_MAP
@@ -9,9 +11,15 @@
 #endif
 #define GAMEPAD_SKIP_INTRO
 #endif
+#ifdef GTASA
+#include "CControllerConfigManager.h"
+#endif
 #include <cstdlib>
 
 #include "plugin.h"
+#ifdef GTASA
+#include "SkyUILayout.h"
+#endif
 #include "CKeyGen.h"
 #include "CMenuManager.h"
 #include "CPad.h"
@@ -81,6 +89,8 @@
 #include <filesystem>
 #ifdef GTASA
 #include <cstdio>
+#include <fstream>
+#include <Xinput.h>
 #endif
 
 //#include "SkyUIAPI.h"
@@ -124,73 +134,6 @@ public:
 
     static inline plugin::Timer timer = {};
 
-    // SKYUI_INI_HOT_RELOAD_V3
-    // Poll while the frontend processes, but update only draw-time layout.
-    static inline void PollIniHotReload() {
-        static DWORD nextCheck = 0;
-        static FILETIME lastWrite = {};
-        static DWORD lastSize = 0;
-        static bool initialized = false;
-
-        const DWORD now = GetTickCount();
-        if (static_cast<LONG>(now - nextCheck) < 0)
-            return;
-
-        nextCheck = now + 500;
-
-        if (skyMenuOptions.path.empty())
-            return;
-
-        WIN32_FILE_ATTRIBUTE_DATA info = {};
-        if (!GetFileAttributesExA(
-                skyMenuOptions.path.c_str(),
-                GetFileExInfoStandard, &info))
-            return;
-
-        if (!initialized) {
-            lastWrite = info.ftLastWriteTime;
-            lastSize = info.nFileSizeLow;
-            initialized = true;
-            return;
-        }
-
-        if (CompareFileTime(&lastWrite, &info.ftLastWriteTime) == 0 &&
-            lastSize == info.nFileSizeLow)
-            return;
-
-        SkyMenuOptions updated = skyMenuOptions;
-        updated.ReloadLayoutOnly();
-        skyMenuOptions.ApplyLayoutFrom(updated);
-        // SKYUI_CONTROLS_HELPER_HOT_RELOAD_V2
-        // Reload only controls-page helper placement/state on INI modification.
-        // Do not call Load(): it also reloads startup-only gameplay settings.
-        const char* controlsIni = skyMenuOptions.path.c_str();
-        skyMenuOptions.controlsHelperEnabled =
-            GetPrivateProfileIntA("CONTROLS_HELPER", "enabled", 1, controlsIni) != 0;
-        auto reloadControlsFloat = [controlsIni](const char* key, float fallback) -> float {
-            char value[64] = {};
-            GetPrivateProfileStringA("CONTROLS_HELPER", key, "", value,
-                                     sizeof(value), controlsIni);
-            if (!value[0]) return fallback;
-            char* end = nullptr;
-            const float parsed = std::strtof(value, &end);
-            return (end == value) ? fallback : parsed;
-        };
-        skyMenuOptions.controlsHelperLeftOffsetX = reloadControlsFloat("left_offset_x", 0.0f);
-        skyMenuOptions.controlsHelperLeftOffsetY = reloadControlsFloat("left_offset_y", 0.0f);
-        skyMenuOptions.controlsHelperRightOffsetX = reloadControlsFloat("right_offset_x", 0.0f);
-        skyMenuOptions.controlsHelperRightOffsetY = reloadControlsFloat("right_offset_y", 0.0f);
-        skyMenuOptions.controlsHelperRowSpacing = std::clamp(
-            reloadControlsFloat("row_spacing", 17.0f), 5.0f, 60.0f);
-
-        ReloadGalleryDeleteCursorSettings();
-
-        ReloadGalleryTopRowSettings();
-        ReloadGalleryPositionSettings();
-        ReloadGalleryDeleteCursorSettings();
-        lastWrite = info.ftLastWriteTime;
-        lastSize = info.nFileSizeLow;
-    }
 
 
 
@@ -304,6 +247,7 @@ public:
         MENUACTION_CHANGELANG,
 #ifdef GTASA
         MENUACTION_SKYUI_ASPECT,
+        MENUACTION_SKYUI_CONTROLLER_TYPE, // SKYUI_V276_CONTROLLER_TYPE
 #endif
     };
 
@@ -317,6 +261,12 @@ public:
     static inline int32_t timeToWaitBeforeStateChange = 0;
     static inline std::array<std::string, 10> helpTexts = {};
     static inline bool menuActive = false;
+#ifdef GTASA
+    // SKYUI_V231_START_RESUME_BRIDGE: rearm only after releasing the
+    // physical button within an already-open, idle SkyUI pause frontend.
+    static inline bool startResumeArmed = false;
+    static inline bool StartResumeBridgeEnabled() { return true; }
+#endif
     static inline bool saveMenuActive = false;
 #ifdef GTASA
     // SKYUI_SAVE_V9_ACTIVE_CONTEXT
@@ -354,41 +304,6 @@ public:
     static inline short saveTabNewLmb = 0;
     static inline short saveTabOldLmb = 0;
 
-    static inline void TraceSaveTabInput(const char* stage, int32_t tab,
-                                         const CMenuManager* menu) {
-        // Temporary diagnostic for the native Save Game input path.
-        // Written only on page entry, capture, release and navigation.
-        // SKYUI_SAVE_V8_ROBUST_TRACE: file path independent of INI location.
-        // The output is always under the current Windows user's Temp folder.
-        char tempDir[MAX_PATH] = {};
-        const DWORD tempLen = GetTempPathA(MAX_PATH, tempDir);
-        if (tempLen == 0 || tempLen >= MAX_PATH) return;
-        std::string logPath = std::string(tempDir) + "SkyUI_SaveInputTraceV8.log";
-        FILE* f = nullptr;
-        if (fopen_s(&f, logPath.c_str(), "a") != 0 || !f)
-            return;
-        if (!menu) {
-            std::fprintf(f, "tick=%lu event=%s tab=%d ini=%s (ASI constructor)\n",
-                static_cast<unsigned long>(GetTickCount()), stage, tab,
-                skyMenuOptions.path.c_str());
-            std::fclose(f);
-            return;
-        }
-        std::fprintf(f,
-            "tick=%lu event=%s tab=%d page=%d skySave=%d nativeSave=%d "
-            "mouse=(%.1f,%.1f) selected=%d hover=%d frontend=%d shut=%d start=%d\n",
-            static_cast<unsigned long>(GetTickCount()), stage, tab,
-            static_cast<int>(menu->m_nCurrentMenuPage),
-            saveMenuActive ? 1 : 0, menu->m_bSaveMenuActive ? 1 : 0,
-            static_cast<double>(menu->m_nMousePosX),
-            static_cast<double>(menu->m_nMousePosY),
-            static_cast<int>(menu->m_nCurrentMenuEntry),
-            static_cast<int>(menu->m_nHoverOption),
-            menu->m_bMenuActive ? 1 : 0,
-            menu->m_bShutDownFrontEndRequested ? 1 : 0,
-            menu->m_bStartUpFrontEndRequested ? 1 : 0);
-        std::fclose(f);
-    }
 #endif
     static inline bool justEnteredTab = false;
     static inline uint32_t currentEntryOnLoopHackyHacky = 0;
@@ -677,11 +592,7 @@ public:
             menu->m_nCurrentMenuPage == skyNativePhotoRemovedPageId;
     }
 
-    static inline bool NativeDeleteTestEnabled() {
-        return !skyMenuOptions.path.empty() &&
-            GetPrivateProfileIntA("GALLERY_DELETE", "native_page_test", 0,
-                                  skyMenuOptions.path.c_str()) == 1;
-    }
+    static inline bool NativeDeleteTestEnabled() { return true; }
 
 
 #endif
@@ -803,7 +714,10 @@ public:
 
 // DrawSaModLoaderChrome calculates these rectangles.
 // userInput consumes clicks from them before ModLoader sees the mouse click.
-static inline CRect modLoaderTabHitboxes[5];
+    // SKYUI_V260_MODLOADER_DYNAMIC_TABS
+    static inline CRect modLoaderTabHitboxes[9];
+    static inline int32_t modLoaderVisibleTabIds[9] = {};
+    static inline int32_t modLoaderVisibleTabCount = 0;
 static inline bool modLoaderTabHitboxesValid = false;
 #endif
 
@@ -866,6 +780,15 @@ static inline bool modLoaderTabHitboxesValid = false;
         return skyGInputPad != nullptr;
     }
 
+    // SKYUI_PERF_CLEANUP: true while the player holds the camera (weapon 43). All camera-specific
+    // work is skipped otherwise.
+    static inline bool SkyCameraHeld() {
+        CPlayerPed* player = FindPlayerPed();
+        if (!player) return false;
+        const int slot = static_cast<int>(player->m_nSelectedWepSlot);
+        return slot >= 0 && slot < 13 && player->m_aWeapons[slot].m_eWeaponType == 43;
+    }
+
     static inline bool HasPadInHands() {
         const bool apiReady = SkyControllerSystemAvailable();
 
@@ -908,6 +831,10 @@ static inline float savePhotoYesX = 0.0f;
 static inline float savePhotoYesY = 0.0f;
 static inline float savePhotoNoX = 0.0f;
 static inline float savePhotoNoY = 0.0f;
+// SKYUI_V315_SAVE_PHOTO_HELPER_SPREAD
+// [SAVE_PHOTO_LAYOUT] helper_spread_x: pushes the YES helper left and the NO helper
+// right by the same amount (negative pulls them together). Added on top of yes/no_offset_x.
+static inline float savePhotoHelperSpreadX = 0.0f;
 static inline float fullView2LeftX = 0.0f;
 static inline float fullView2LeftY = 0.0f;
 static inline float fullView2CenterX = 0.0f;
@@ -935,6 +862,48 @@ static inline void ReloadGalleryPositionSettings() {
     savePhotoYesY = read("SAVE_PHOTO_LAYOUT", "yes_offset_y", 0.0f);
     savePhotoNoX = read("SAVE_PHOTO_LAYOUT", "no_offset_x", 0.0f);
     savePhotoNoY = read("SAVE_PHOTO_LAYOUT", "no_offset_y", 0.0f);
+    savePhotoHelperSpreadX = read("SAVE_PHOTO_LAYOUT", "helper_spread_x", 0.0f);
+    skyMapDragEnabled = read("MAP_DRAG", "drag_enabled", 1.0f) != 0.0f;
+    skyMapDragScale   = read("MAP_DRAG", "drag_scale", 1.0f);
+    skyMapZoomEnabled = read("MAP_ZOOM", "enabled", 1.0f) != 0.0f;
+    // SKYUI_MAP_ZOOM_WIDE_RANGE
+    // The shared reader above rejects anything outside +-500 and silently falls back
+    // to the default, so zoom_in_max above 500 was always reset to 300. Zoom gets its
+    // own reader with a wider (but still sane) range.
+    auto readZoom = [ini](const char* key, float fallback, float lo, float hi) -> float {
+        char buf[64] = {};
+        GetPrivateProfileStringA("MAP_ZOOM", key, "", buf, sizeof(buf), ini);
+        if (!buf[0]) return fallback;
+        char* end = nullptr;
+        const float parsed = std::strtof(buf, &end);
+        if (end == buf || !(parsed == parsed)) return fallback;
+        while (*end == ' ' || *end == '\t') ++end;
+        if (*end != '\0') return fallback;
+        return (std::min)(hi, (std::max)(lo, parsed));
+    };
+    skyMapZoomMax = readZoom("zoom_in_max", 300.0f, 50.0f, 2000.0f);
+    skyMapZoomMin = readZoom("zoom_out_min", 80.0f, 1.0f, 1000.0f);
+    if (skyMapZoomMax <= skyMapZoomMin) { skyMapZoomMax = 300.0f; skyMapZoomMin = 80.0f; }
+    skyMapZoomOwnInput = readZoom("own_input", 1.0f, 0.0f, 1.0f) != 0.0f;
+    skyMapZoomStep     = readZoom("zoom_step", 20.0f, 1.0f, 100.0f);
+    skyMapZoomToCursor = readZoom("zoom_to_cursor", 1.0f, 0.0f, 1.0f) != 0.0f;
+    skyMapZoomDebug    = readZoom("debug_log", 0.0f, 0.0f, 1.0f) != 0.0f;
+    skyMapZoomWatch    = readZoom("watch_writes", 0.0f, 0.0f, 1.0f) != 0.0f;
+    skyMapZoomWatchReads = readZoom("watch_reads", 0.0f, 0.0f, 1.0f) != 0.0f; // SKYUI_MAP_ZOOM_WATCH_READS
+    skyMapZoomDumpCode = readZoom("dump_code", 0.0f, 0.0f, 1.0f) != 0.0f; // SKYUI_MAP_ZOOM_RADAR_PROBE
+    skyMapZoomUnhookWsf = static_cast<int>(readZoom("unhook_wsf_map", 2.0f, 0.0f, 2.0f) + 0.5f); // SKYUI_MAP_ZOOM_UNHOOK_WSF
+    skyMapLockPosition = readZoom("lock_position", 1.0f, 0.0f, 1.0f) != 0.0f;
+    skyMapZoomSmooth      = readZoom("zoom_smooth", 1.0f, 0.0f, 1.0f) != 0.0f;
+    skyMapZoomSmoothSpeed = readZoom("zoom_smooth_speed", 14.0f, 1.0f, 60.0f);
+    skyMapZoomPadSpeed = readZoom("zoom_pad_speed", 6.0f, 0.0f, 40.0f); // SKYUI_MAP_ZOOM_PAD
+    skyMapPadScrollSpeed = readZoom("pad_scroll_speed", 2.0f, 0.1f, 20.0f); // SKYUI_MAP_PAD_SCROLL
+    skyMapPadScrollRefZoom = readZoom("pad_scroll_ref_zoom", 700.0f, 0.0f, 5000.0f);
+    skyMapPadScrollGlide = readZoom("pad_scroll_glide", 10.0f, 0.0f, 60.0f);
+    skyMapEdgeStop = readZoom("map_edge_stop", 1.0f, 0.0f, 1.0f) != 0.0f; // SKYUI_MAP_ZOOM_PAD_V5
+    skyMapEdgeMargin = readZoom("map_edge_margin", 0.0f, -200.0f, 200.0f);
+    skyMapGridSnap      = readZoom("grid_snap", 1.0f, 0.0f, 1.0f) != 0.0f;
+    skyMapGridThickness = readZoom("grid_thickness", 0.0f, 0.0f, 10.0f);
+    skyMapGridFollowCursor = readZoom("grid_follow_cursor", 1.0f, 0.0f, 1.0f) != 0.0f;
     fullView2LeftX = read("GALLERY_FULLVIEW2_LAYOUT", "left_offset_x", 0.0f);
     fullView2LeftY = read("GALLERY_FULLVIEW2_LAYOUT", "left_offset_y", 0.0f);
     fullView2CenterX = read("GALLERY_FULLVIEW2_LAYOUT", "center_offset_x", 0.0f);
@@ -963,30 +932,10 @@ static inline std::filesystem::path cameraPreviewPendingPath;
 static inline std::filesystem::path cameraSaveConfirmPath;
 
 // SKYUI_CAMERA_CAPTURE_TRACE_V16
-static inline void CameraPreviewTrace(const char* stage) {
-    char tempDir[MAX_PATH] = {};
-    const DWORD length = GetTempPathA(MAX_PATH, tempDir);
-    if (!length || length >= MAX_PATH) return;
+    // SKYUI_V239_CAMERA_ACTION_LATCH
+    static inline bool cameraSecondaryLatched = false;
+    static inline DWORD cameraSecondaryLatchTick = 0;
 
-    const std::string logPath =
-        std::string(tempDir) + "SkyUI_CameraCapture_V16.log";
-
-    FILE* f = nullptr;
-    if (fopen_s(&f, logPath.c_str(), "a") != 0 || !f)
-        return;
-
-    std::fprintf(f,
-        "tick=%lu stage=%s pending=%d active=%d requested=%d menu=%d path=%s\n",
-        static_cast<unsigned long>(GetTickCount()),
-        stage ? stage : "unknown",
-        cameraPreviewPending ? 1 : 0,
-        cameraPreviewActive ? 1 : 0,
-        cameraPreviewStartupRequested ? 1 : 0,
-        FrontEndMenuManager.m_bMenuActive ? 1 : 0,
-        cameraPreviewPendingPath.string().c_str());
-
-    std::fclose(f);
-}
     // SKYUI_GALLERY_DELETE_CONFIRM_V1: modal remains on the Gallery page.
     static inline bool galleryDeleteConfirmActive = false;
     static inline bool galleryDeleteChoiceYes = false;
@@ -999,38 +948,82 @@ static inline void CameraPreviewTrace(const char* stage) {
 #ifdef GTASA
     // SKYUI_NATIVE_DELETE_V598: all strings are page scoped, including native rows.
     // Both pages use GTA's native text/font system, not a custom modal.
+    // SKYUI_V284_EMBEDDED_PHOTO_GALLERY_TRANSLATIONS
+    // English fallback; languages: 1 French, 2 German, 3 Italian, 4 Spanish.
+    // SKYUI_V285_GALLERY_TAB_HEADER: native font, embedded translated title.
+    static inline const plugin::char_t* SkyV284PhotoText(const char* english) {
+        if (!english) return "";
+        int language = FrontEndMenuManager.m_nPrefsLanguage;
+        if (language < 1 || language > 4) return english;
+        struct Translation { const char* english; const char* localized[4]; };
+        static const Translation entries[] = {
+            {"Gallery", {"Galerie", "Galerie", "Galleria", "Galeria"}},
+            {"Delete Photo", {"Supprimer la photo", "Foto loeschen", "Elimina foto", "Eliminar foto"}},
+            {"Photo removed successfully. Select OK to continue.", {"Photo supprimee. Selectionnez OK pour continuer.", "Foto entfernt. OK zum Fortfahren waehlen.", "Foto eliminata. Seleziona OK per continuare.", "Foto eliminada. Selecciona ACEPTAR para continuar."}},
+            {"Save Successful. Select OK to continue.", {"Enregistrement reussi. Selectionnez OK pour continuer.", "Speichern erfolgreich. OK zum Fortfahren waehlen.", "Salvataggio riuscito. Seleziona OK per continuare.", "Guardado correcto. Selecciona ACEPTAR para continuar."}},
+            {"OK", {"OK", "OK", "OK", "ACEPTAR"}},
+            {"ONE PHOTO", {"UNE PHOTO", "EIN FOTO", "UNA FOTO", "UNA FOTO"}},
+            {"ALL PHOTOS", {"TOUTES LES PHOTOS", "ALLE FOTOS", "TUTTE LE FOTO", "TODAS LAS FOTOS"}},
+            {"Do you wish to delete one photograph or all photographs from your Gallery?", {"Voulez-vous supprimer une photo ou toutes les photos de votre galerie ?", "Ein Foto oder alle Fotos aus der Galerie loeschen?", "Vuoi eliminare una foto o tutte le foto dalla galleria?", "Quieres eliminar una foto o todas las fotos de la galeria?"}},
+            {"Are you sure you wish to delete all photographs?", {"Voulez-vous vraiment supprimer toutes les photos ?", "Wirklich alle Fotos loeschen?", "Vuoi davvero eliminare tutte le foto?", "Seguro que quieres eliminar todas las fotos?"}},
+            {"Are you sure you wish to delete this photograph?", {"Voulez-vous vraiment supprimer cette photo ?", "Dieses Foto wirklich loeschen?", "Vuoi davvero eliminare questa foto?", "Seguro que quieres eliminar esta foto?"}},
+            {"Do you wish to save this photograph?", {"Voulez-vous enregistrer cette photo ?", "Moechtest du dieses Foto speichern?", "Vuoi salvare questa foto?", "Quieres guardar esta foto?"}},
+            {"Are you sure you want to delete this photo?", {"Voulez-vous vraiment supprimer cette photo ?", "Dieses Foto wirklich loeschen?", "Vuoi davvero eliminare questa foto?", "Seguro que quieres eliminar esta foto?"}},
+            {"YES", {"OUI", "JA", "SI", "SI"}},
+            {"NO", {"NON", "NEIN", "NO", "NO"}},
+            {"SELECT", {"SELECTIONNER", "AUSWAEHLEN", "SELEZIONA", "SELECCIONAR"}},
+            {"DELETE", {"SUPPRIMER", "LOESCHEN", "ELIMINA", "ELIMINAR"}},
+            {"MOVE", {"DEPLACER", "BEWEGEN", "SPOSTA", "MOVER"}},
+            {"SKIP BACK", {"PHOTO PRECEDENTE", "ZURUECKSPRINGEN", "SALTA INDIETRO", "SALTAR ATRAS"}},
+            {"SKIP FORWARD", {"PHOTO SUIVANTE", "VORWAERTSSPRINGEN", "SALTA AVANTI", "SALTAR ADELANTE"}},
+            {"SCROLL", {"DEFILER", "SCROLLEN", "SCORRI", "DESPLAZAR"}},
+            {"Photograph saved", {"Photo enregistree", "Foto gespeichert", "Foto salvata", "Foto guardada"}},
+            {"Could not save photograph", {"Impossible d'enregistrer la photo", "Foto konnte nicht gespeichert werden", "Impossibile salvare la foto", "No se pudo guardar la foto"}},
+            {"Could not delete photograph", {"Impossible de supprimer la photo", "Foto konnte nicht geloescht werden", "Impossibile eliminare la foto", "No se pudo eliminar la foto"}},
+            {"Photograph deleted", {"Photo supprimee", "Foto geloescht", "Foto eliminata", "Foto eliminada"}},
+            {"Photograph no longer exists", {"La photo n'existe plus", "Foto ist nicht mehr vorhanden", "La foto non esiste piu", "La foto ya no existe"}},
+            {"This photograph could not be loaded", {"Impossible de charger cette photo", "Foto konnte nicht geladen werden", "Impossibile caricare la foto", "No se pudo cargar esta foto"}},
+            {"Could not verify captured photograph", {"Impossible de verifier la photo", "Aufgenommenes Foto konnte nicht geprueft werden", "Impossibile verificare la foto scattata", "No se pudo verificar la foto capturada"}},
+        };
+        for (const auto& entry : entries) {
+            if (strcmp(english, entry.english) == 0)
+                return entry.localized[language - 1];
+        }
+        return english;
+    }
+
     static inline int skyNativeDeleteScope = 0; // 0 one photo, 1 all photographs
     static inline const plugin::char_t* NativeDeletePageText(const char* key) {
         if (!key) return nullptr;
         if (skyNativePhotoRemovedPageId >= 0 &&
             FrontEndMenuManager.m_nCurrentMenuPage == skyNativePhotoRemovedPageId) {
-            if (strcmp(key, "FEP_QUI") == 0) return "Gallery";
+            if (strcmp(key, "FEP_QUI") == 0) return SkyV284PhotoText("Gallery");
             if (strcmp(key, "FEQ_SRE") == 0)
-                return "Photo removed successfully. Select OK to continue.";
-            if (strcmp(key, "SK_ROK") == 0) return "OK";
+                return SkyV284PhotoText("Photo removed successfully. Select OK to continue.");
+            if (strcmp(key, "SK_ROK") == 0) return SkyV284PhotoText("OK");
             return nullptr;
         }
         if (skyNativeCameraSuccessPageId >= 0 &&
             FrontEndMenuManager.m_nCurrentMenuPage == skyNativeCameraSuccessPageId) {
-            if (strcmp(key, "FEP_QUI") == 0) return "Gallery";
+            if (strcmp(key, "FEP_QUI") == 0) return SkyV284PhotoText("Gallery");
             if (strcmp(key, "FEQ_SRE") == 0)
-                return "Save Successful. Select OK to continue.";
-            if (strcmp(key, "SK_COK") == 0) return "OK";
+                return SkyV284PhotoText(SkyV284PhotoText("Save Successful. Select OK to continue."));
+            if (strcmp(key, "SK_COK") == 0) return SkyV284PhotoText("OK");
             return nullptr;
         }
         if (skyNativeDeleteTestPageId < 0) return nullptr;
         const int page = FrontEndMenuManager.m_nCurrentMenuPage;
         if (page != skyNativeDeleteTestPageId &&
             page != skyNativeDeleteChoicePageId) return nullptr;
-        if (strcmp(key, "FEP_QUI") == 0) return "Delete Photo";
-        if (strcmp(key, "SK_DONE") == 0) return "ONE PHOTO";
-        if (strcmp(key, "SK_DALL") == 0) return "ALL PHOTOS";
+        if (strcmp(key, "FEP_QUI") == 0) return SkyV284PhotoText("Delete Photo");
+        if (strcmp(key, "SK_DONE") == 0) return SkyV284PhotoText("ONE PHOTO");
+        if (strcmp(key, "SK_DALL") == 0) return SkyV284PhotoText("ALL PHOTOS");
         if (strcmp(key, "FEQ_SRE") == 0) {
             if (page == skyNativeDeleteChoicePageId)
-                return "Do you wish to delete one photograph or all photographs from your Gallery?";
+                return SkyV284PhotoText("Do you wish to delete one photograph or all photographs from your Gallery?");
             return skyNativeDeleteScope == 1
-                ? "Are you sure you wish to delete all photographs?"
-                : "Are you sure you wish to delete this photograph?";
+                ? SkyV284PhotoText("Are you sure you wish to delete all photographs?")
+                : SkyV284PhotoText("Are you sure you wish to delete this photograph?");
         }
         return nullptr;
     }
@@ -1105,6 +1098,11 @@ static inline void CameraPreviewTrace(const char* stage) {
     static inline bool skyFrontendTxdAvailable = false;
     static inline int32_t skyFrontendTxdSlot = -1;
     static inline CSprite2d skyPs3SelectSprite = {};
+    // SKYUI_V288_PS_SELECT_SWITCH: optional PlayStation SELECT artwork.
+    static inline CSprite2d skyPs3SelectAltSprite = {};
+    // V278: controller illustrations inside fronten_SkyUI.txd.
+    static inline CSprite2d skyPs3ControllerSprite = {};
+    static inline CSprite2d skyXboxControllerSprite = {};
 
     // SKYUI_GALLERY_MODAL_LAYOUT_V54 Ã¢â‚¬â€ live [GALLERY_DELETE] cursor settings.
     // Coordinates are relative to the active NO/YES line, in SkyUI's scaled units.
@@ -1146,6 +1144,8 @@ static inline void CameraPreviewTrace(const char* stage) {
     static inline int galleryTopTextR = 225;
     static inline int galleryTopTextG = 225;
     static inline int galleryTopTextB = 225;
+    static inline bool galleryShowSaveHelper = false; // SKYUI_GALLERY_HIDE_TOP_ROW: INI [GALLERY_TOP_ROW] show_save_helper
+    static inline bool galleryShowStatus = false;     // SKYUI_GALLERY_HIDE_TOP_ROW: INI [GALLERY_TOP_ROW] show_status
 
     static inline void ReloadGalleryTopRowSettings() {
         if (skyMenuOptions.path.empty()) return;
@@ -1176,6 +1176,8 @@ static inline void CameraPreviewTrace(const char* stage) {
         galleryTopTextR = readRgb("text_color_r");
         galleryTopTextG = readRgb("text_color_g");
         galleryTopTextB = readRgb("text_color_b");
+        galleryShowSaveHelper = GetPrivateProfileIntA("GALLERY_TOP_ROW", "show_save_helper", 0, ini) != 0; // SKYUI_GALLERY_HIDE_TOP_ROW
+        galleryShowStatus = GetPrivateProfileIntA("GALLERY_TOP_ROW", "show_status", 0, ini) != 0;
     }
 
     static inline bool pcbtnsAvailable = false;
@@ -1238,6 +1240,7 @@ static inline void CameraPreviewTrace(const char* stage) {
     static inline int32_t ps3btnsTxdSlot = -1;
 
     static inline bool controllerPlayStationButtons = false;
+    // V276 controller family: false=Xbox, true=PlayStation. Visual prompts only.
 
 #endif
 
@@ -1248,6 +1251,8 @@ static inline void CameraPreviewTrace(const char* stage) {
     };
 
 
+    // SKYUI_V250_OG_TAB: applied when settings are read at startup.
+    static inline bool skyOgTab = false;
     static inline std::vector<tMenuTab> tabs = {
 #if defined(GTA3) && !defined(LC01)
 #ifdef GTA3_MENU_MAP
@@ -1331,7 +1336,7 @@ static inline void CameraPreviewTrace(const char* stage) {
         return (pad->NewState.ButtonCross && !pad->OldState.ButtonCross) || (pad->NewKeyState.extenter && !pad->OldKeyState.extenter) || (pad->NewKeyState.enter && !pad->OldKeyState.enter);
     }
 
-    // SKYUI_GALLERY_V211: START is reserved for global resume, not BACK.
+    // SKYUI_V225: Do not reinterpret START as BACK; native GTA/GInput owns START.
     static inline bool GetEscGamePadOnly() {
 #ifdef GTASA
         return false;
@@ -1364,6 +1369,850 @@ static inline void CameraPreviewTrace(const char* stage) {
         }
 
         return back || (pad->NewKeyState.esc && !pad->OldKeyState.esc);
+    }
+
+#ifdef GTASA
+    // SKYUI_V317_MAP_DRAG
+    // Hold the left mouse button on the expanded pause-menu map and drag to pan it,
+    // like the menu-map project: while LMB is held the map follows the mouse.
+    // INI [MAP_DRAG]: drag_enabled (1/0), drag_scale (pixels -> map units).
+    static inline bool  skyMapDragEnabled = true;
+    static inline float skyMapDragScale   = 1.0f;
+    static inline bool  skyMapDragMoved   = false;
+
+
+    static inline bool SkyMapDragActive(CMenuManager* menu) {
+        return skyMapDragEnabled && menu &&
+            menu->m_nCurrentMenuPage == MENUPAGE_MAP &&
+            currentInput == INPUT_STANDARD &&
+            menuState == STATE_IDLE;
+    }
+
+    // Called once per frame before the native menu draw.
+    static inline void SkyUpdateMapDrag(CMenuManager* menu) {
+        static bool dragging = false;
+        static int lastX = 0, lastY = 0;
+        static float travel = 0.0f;
+
+        CPad* pad = CPad::GetPad(0);
+        if (!pad || !SkyMapDragActive(menu) || !menu->m_bShowMouse ||
+            !pad->NewMouseControllerState.lmb) {
+            dragging = false;
+            travel = 0.0f;
+            skyMapDragMoved = false;
+            return;
+        }
+
+        const int mx = menu->m_nMousePosX;
+        const int my = menu->m_nMousePosY;
+        if (!dragging) {
+            dragging = true;
+            lastX = mx;
+            lastY = my;
+            travel = 0.0f;
+            return;
+        }
+
+        const int ddx = mx - lastX;
+        const int ddy = my - lastY;
+        lastX = mx;
+        lastY = my;
+        if (ddx == 0 && ddy == 0) return;
+
+        travel += static_cast<float>((ddx < 0 ? -ddx : ddx) + (ddy < 0 ? -ddy : ddy));
+        if (travel < 4.0f) return; // a plain click, not a drag
+
+        skyMapDragMoved = true;
+        menu->m_fMapBaseX += static_cast<float>(ddx) * skyMapDragScale;
+        menu->m_fMapBaseY += static_cast<float>(ddy) * skyMapDragScale;
+
+    }
+
+    // While a drag is in progress (and on its release frame), hide the left mouse
+    // button from the native map input so it cannot treat the drag as a click.
+    struct SkyMapDragInputMask {
+        CPad* pad = nullptr;
+        bool active = false;
+        bool savedNew = false;
+        bool savedOld = false;
+        explicit SkyMapDragInputMask(CMenuManager* menu) {
+            pad = CPad::GetPad(0);
+            if (!pad || !skyMapDragMoved || !SkyMapDragActive(menu)) return;
+            const bool down = pad->NewMouseControllerState.lmb != 0;
+            const bool released = !down && pad->OldMouseControllerState.lmb != 0;
+            if (!down && !released) return;
+            active = true;
+            savedNew = pad->NewMouseControllerState.lmb != 0;
+            savedOld = pad->OldMouseControllerState.lmb != 0;
+            pad->NewMouseControllerState.lmb = 0;
+            pad->OldMouseControllerState.lmb = 0;
+        }
+        ~SkyMapDragInputMask() {
+            if (!active) return;
+            pad->NewMouseControllerState.lmb = savedNew ? 1 : 0;
+            pad->OldMouseControllerState.lmb = savedOld ? 1 : 0;
+        }
+    };
+
+    // SKYUI_NATIVE_WHEEL_MASK
+    // The game's map input (UserInput -> 0x5773D0) reads NewMouseControllerState.wheelUp /
+    // wheelDown (0xB7341B / 0xB7341C) as a level and steps the zoom itself, in the same
+    // frame and before SkyUI's own zoom runs. While SkyUI owns the map zoom, hide ONLY
+    // those two wheel bytes from the native map input and restore them straight after.
+    // Page Up / Page Down, mouse buttons, position and everything else are untouched, and
+    // every other reader (SkyUI's own zoom at draw time, menu arrows) sees the real state.
+    // Plain map only: when the blip / legend panel is open the wheel is left alone.
+    struct SkyNativeWheelMask {
+        CPad* pad = nullptr;
+        bool active = false;
+        bool nu = false, nd = false, ou = false, od = false;
+        explicit SkyNativeWheelMask(CMenuManager* menu) {
+            pad = CPad::GetPad(0);
+            if (!pad || !menu || !skyMapZoomEnabled || !skyMapZoomOwnInput ||
+                menu->m_nCurrentMenuPage != MENUPAGE_MAP ||
+                currentInput != INPUT_STANDARD || menuState != STATE_IDLE ||
+                menu->n_nMenuSystemPanelId != -99) return;
+            active = true;
+            nu = pad->NewMouseControllerState.wheelUp != 0;
+            nd = pad->NewMouseControllerState.wheelDown != 0;
+            ou = pad->OldMouseControllerState.wheelUp != 0;
+            od = pad->OldMouseControllerState.wheelDown != 0;
+            pad->NewMouseControllerState.wheelUp = 0;
+            pad->NewMouseControllerState.wheelDown = 0;
+            pad->OldMouseControllerState.wheelUp = 0;
+            pad->OldMouseControllerState.wheelDown = 0;
+        }
+        ~SkyNativeWheelMask() {
+            if (!active) return;
+            pad->NewMouseControllerState.wheelUp = nu ? 1 : 0;
+            pad->NewMouseControllerState.wheelDown = nd ? 1 : 0;
+            pad->OldMouseControllerState.wheelUp = ou ? 1 : 0;
+            pad->OldMouseControllerState.wheelDown = od ? 1 : 0;
+        }
+    };
+#endif
+
+#ifdef GTASA
+    // SKYUI_V322_MAP_ZOOM_RANGE
+    // Extended pause-menu map zoom range: the same six patches MapFix.asi applies
+    // (GTA SA 1.0 US). INI [MAP_ZOOM]: enabled, zoom_in_max, zoom_out_min.
+    static inline bool  skyMapZoomEnabled = true;
+    // SKYUI_MAP_GRID_LINE_SNAP
+    // The game's grid lines are thin rectangles at fractional pixel positions, so their
+    // width and position shimmer while the map moves. INI [MAP_ZOOM]: grid_snap (1 = smooth
+    // anti-aliased lines, 0 = game's own), grid_thickness (pixels, 0 = game's thickness).
+    static inline bool  skyMapGridSnap      = true;
+    static inline float skyMapGridThickness = 0.0f;
+    // SKYUI_TAB_LAYOUT: INI [TAB_LAYOUT]: extra scale / position / letter spacing for the menu tabs,
+    // for all tabs together and per tab (GTA SA tab order: game, brief, map, stats, controller, audio, gallery, display, graphics).
+    struct SkyTabCfg { float scaleX = 1.0f; float scaleY = 1.0f; float offX = 0.0f; float offY = 0.0f; float spacing = 0.0f; };
+    static inline SkyTabCfg skyTabAll = {};
+    static inline SkyTabCfg skyTabEach[9] = {};
+    static inline float skyTabRowGapExtra = 0.0f;
+    static inline bool  skyMapGridFollowCursor = true; // SKYUI_MAP_GRID_FOLLOW_CURSOR: INI [MAP_ZOOM] grid_follow_cursor
+    static inline float skyMapZoomMax     = 300.0f;
+    static inline float skyMapZoomMin     = 80.0f;
+    static inline float skyMapZoomScale   = 0.0025f; // read by four map code sites, so it must outlive the patch
+    // SKYUI_MAP_ZOOM_OWN_INPUT
+    // The game re-clamps the map zoom to its own limit as soon as the wheel is used,
+    // so patched limits only showed on first open. SkyUI therefore handles wheel zoom
+    // on the map page itself and writes the zoom every frame.
+    // INI [MAP_ZOOM]: own_input (1/0), zoom_step (percent per wheel notch).
+    static inline bool  skyMapZoomOwnInput = true;  // SkyUI zooms: no recentring fight, exact cursor anchor
+    static inline float skyMapZoomStep     = 20.0f;
+    static inline bool  skyZoomOwned       = false;
+    static inline float skyZoomValue       = 0.0f;
+    // SKYUI_MAP_ZOOM_TO_CURSOR
+    // INI zoom_to_cursor = 1 (default): zoom around the mouse pointer. 0: zoom around the
+    // centre of the screen.
+    static inline bool  skyMapZoomToCursor = true;
+    // Mouse pixels -> map base units. Measured from the game's own zoom anchor
+    // (x: 853.33 units across the screen width, y: 448 units over its height);
+    // refined at runtime from clean samples.
+    static inline float skyZoomKx          = 0.0f;
+    static inline float skyZoomKy          = 0.0f;
+    // After a zoom change the game clamps the map position to its own bounds and
+    // yanks the map sideways. Ignore that for a short window unless the player scrolls.
+    static inline int   skyZoomRejectFrames = 0;
+    // SKYUI_MAP_LOCK_POSITION: INI lock_position (1 = default). The game recentres the map
+    // after zoom steps to keep its own limits; with a wider zoom range those limits bind
+    // constantly and fight the cursor anchor. Locked: the map stays exactly where the zoom
+    // (or you, scrolling / dragging) put it. 0 = let the game recentre (vanilla).
+    static inline bool  skyMapLockPosition = true;
+    // Smooth zoom: a wheel notch sets a target and the zoom eases toward it each frame.
+    // INI: zoom_smooth (1/0), zoom_smooth_speed (higher = snappier, per second).
+    static inline bool  skyMapZoomSmooth      = true;
+    static inline float skyMapZoomSmoothSpeed = 14.0f;
+    static inline float skyMapZoomPadSpeed = 6.0f; // SKYUI_MAP_ZOOM_PAD: INI zoom_pad_speed (notches/s at full trigger, 0 = off)
+    static inline float skyPadZoomIn = 0.0f;  // SKYUI_MAP_ZOOM_PAD
+    static inline float skyPadZoomOut = 0.0f; // SKYUI_MAP_ZOOM_PAD
+    static inline bool  skyZoomPadAnchor = false; // SKYUI_MAP_ZOOM_PAD
+    static inline float skyPadScrollPendX = 0.0f;       // SKYUI_MAP_ZOOM_PAD_V4: scroll still to be applied
+    static inline float skyPadScrollPendY = 0.0f;
+    static inline float skyMapPadScrollGlide = 10.0f;   // INI pad_scroll_glide (per second, 0 = old jumpy behaviour)
+    static inline int   skyMapLastDevice = 0;           // 0 unknown, 1 pad, 2 mouse (last one used)
+    static inline bool  skyMapEdgeStop = true;    // SKYUI_MAP_ZOOM_PAD_V5: INI map_edge_stop (1 = scrolling stops at the map edge)
+    static inline float skyMapEdgeMargin = 0.0f;  // INI map_edge_margin (map units; + scrolls a little past the edge)
+    static inline int   skyScrollSignX = 0;       // direction of the scroll being held (the game's pull-back is ignored)
+    static inline int   skyScrollSignY = 0;
+    static inline float skyMapPadScrollSpeed = 2.0f;     // SKYUI_MAP_PAD_SCROLL: INI pad_scroll_speed (1 = game default)
+    static inline float skyMapPadScrollRefZoom = 700.0f; // SKYUI_MAP_PAD_SCROLL: INI pad_scroll_ref_zoom (0 = no zoom scaling)
+    static inline float skyZoomTarget         = 0.0f;
+    static inline float skyZoomAx             = 0.0f; // anchor of the zoom in progress (map units)
+    static inline float skyZoomAy             = 0.0f;
+    static inline bool  skyZoomAnchorSet      = false;
+    static inline bool  skyZoomPrevValid   = false;
+    static inline float skyZoomPrevBaseX   = 0.0f;
+    static inline float skyZoomPrevBaseY   = 0.0f;
+    // SKYUI_MAP_ZOOM_DEBUG_LOG: INI debug_log = 1 writes <ini>.mapzoom.log (max 400 lines).
+    static inline bool  skyMapZoomDebug    = false;
+    static inline int   skyZoomDbgLines    = 0;
+    static inline int   skyZoomDbgTail     = 0;
+    static inline int   skyZoomDbgFrame    = 0;
+    // SKYUI_MAP_ZOOM_PROBE
+    // The game's wheel handler moves the map around the cursor (exactly what we want) but
+    // then clamps/recentres the map position, which fights the zoom. To read the exact
+    // cursor anchor without that clamp, on wheel frames the game runs its step on a safe
+    // probe state (mid zoom, map centred, far from its limits); its shift gives the anchor,
+    // then the real zoom/position are restored untouched.
+    static inline bool  skyProbeActive      = false;
+    static inline bool  skyProbeResultValid = false;
+    static inline int   skyProbeDir         = 0;
+    static inline float skyProbeZoomUsed    = 0.0f;
+    static inline float skyProbeSavedZoom   = 0.0f;
+    static inline float skyProbeSavedBaseX  = 0.0f;
+    static inline float skyProbeSavedBaseY  = 0.0f;
+    static inline float skyProbeAx          = 0.0f;
+    static inline float skyProbeAy          = 0.0f;
+    // Native-zoom limiter state (own_input = 0): keeps the game's own zoom inside the
+    // configured range instead of letting it run away past the limit.
+    static inline bool  skyClampPrevValid  = false;
+    static inline float skyClampPrevZoom   = 0.0f;
+    static inline float skyClampPrevBaseX  = 0.0f;
+    static inline float skyClampPrevBaseY  = 0.0f;
+    // SKYUI_MAP_ZOOM_WATCH: INI watch_writes = 1 writes <ini>.zoomwatch.log listing every
+    // game instruction that writes the map zoom / map position while the map is open.
+    static inline bool   skyMapZoomWatch = false;
+    static inline bool   skyMapZoomWatchReads = false; // SKYUI_MAP_ZOOM_WATCH_READS
+    static inline bool   skyMapZoomDumpCode = false;  // SKYUI_MAP_ZOOM_RADAR_PROBE
+    static inline int    skyMapZoomUnhookWsf = 2; // SKYUI_MAP_ZOOM_UNHOOK_WSF: INI unhook_wsf_map: 0 off, 1 whenever the map is open, 2 only while the mouse is the active device (default)
+    static inline HANDLE skyWatchLogFile = INVALID_HANDLE_VALUE;
+    static inline volatile LONG skyWatchLines = 0;
+    struct SkyWatchArgs { HANDLE thread; uintptr_t a0, a1, a2; };
+    static inline SkyWatchArgs skyWatchArgs = {};
+
+    template <typename... A>
+    static inline void SkyZoomLog(const char* fmt, A... a) {
+        if (!skyMapZoomDebug || skyZoomDbgLines >= 400) return;
+        char buf[512] = {};
+        std::snprintf(buf, sizeof(buf), fmt, a...);
+        std::ofstream f(skyMenuOptions.path + ".mapzoom.log", std::ios::app);
+        if (!f) return;
+        f << buf;
+        ++skyZoomDbgLines;
+    }
+
+    static LONG CALLBACK SkyZoomWatchHandler(PEXCEPTION_POINTERS ep) {
+        if (!ep || ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP)
+            return EXCEPTION_CONTINUE_SEARCH;
+        CONTEXT* c = ep->ContextRecord;
+        const DWORD hit = c->Dr6 & 0xFu;
+        if (!hit) return EXCEPTION_CONTINUE_SEARCH;
+        c->Dr6 = 0;
+        if (skyWatchLogFile != INVALID_HANDLE_VALUE &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP) {
+            const uintptr_t eip = c->Eip;
+            const int which = (hit & 1u) ? 0 : ((hit & 2u) ? 1 : 2);
+            const char* what = which == 0 ? "zoom" : (which == 1 ? "baseX" : "baseY");
+            // SKYUI_MAP_ZOOM_WATCH_READS: with watch_reads = 1 the watch also fires on READS.
+            // Every distinct accessing instruction is logged once (not every hit), with 32 bytes
+            // of code before it and 16 after, so the surrounding instructions can be decoded.
+            bool log = false;
+            if (skyMapZoomWatchReads) {
+                static uintptr_t seenEip[256] = {};
+                static uint8_t seenWhich[256] = {};
+                static int seenCount = 0;
+                bool dup = false;
+                for (int i = 0; i < seenCount; ++i)
+                    if (seenEip[i] == eip && seenWhich[i] == which) { dup = true; break; }
+                if (!dup && seenCount < 256) {
+                    seenEip[seenCount] = eip;
+                    seenWhich[seenCount] = static_cast<uint8_t>(which);
+                    ++seenCount;
+                    log = true;
+                }
+            } else if (skyWatchLines < 800) {
+                InterlockedIncrement(&skyWatchLines);
+                log = true;
+            }
+            if (log) {
+                static const char digits[] = "0123456789ABCDEF";
+                char hex[160] = {};
+                const uint8_t* b = reinterpret_cast<const uint8_t*>(eip) - 32;
+                for (int i = 0; i < 48; ++i) {
+                    hex[i * 3] = digits[b[i] >> 4];
+                    hex[i * 3 + 1] = digits[b[i] & 15];
+                    hex[i * 3 + 2] = (i == 31) ? '|' : ' ';
+                }
+                char line[512];
+                const int n = std::snprintf(line, sizeof(line),
+                    "F%d %s access, next eip=%08X (%s) | zoom=%.3f base=%.2f,%.2f | bytes=%s\r\n",
+                    skyZoomDbgFrame, what, static_cast<unsigned>(eip),
+                    (eip >= 0x401000 && eip < 0x860000) ? "GAME" : "SkyUI/other",
+                    FrontEndMenuManager.m_fMapZoom, FrontEndMenuManager.m_fMapBaseX,
+                    FrontEndMenuManager.m_fMapBaseY, hex);
+                DWORD written = 0;
+                if (n > 0) WriteFile(skyWatchLogFile, line, static_cast<DWORD>(n), &written, nullptr);
+            }
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+
+    static DWORD WINAPI SkyZoomWatchThread(LPVOID) {
+        SuspendThread(skyWatchArgs.thread);
+        CONTEXT c = {};
+        c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+        if (GetThreadContext(skyWatchArgs.thread, &c)) {
+            c.Dr0 = static_cast<DWORD>(skyWatchArgs.a0);
+            c.Dr1 = static_cast<DWORD>(skyWatchArgs.a1);
+            c.Dr2 = static_cast<DWORD>(skyWatchArgs.a2);
+            const DWORD rw = skyMapZoomWatchReads ? 3u : 1u; // 3 = break on read or write
+            // Local-enable DR0..DR2, 4 bytes each.
+            c.Dr7 = (1u << 0) | (1u << 2) | (1u << 4) |
+                    (rw << 16) | (3u << 18) |
+                    (rw << 20) | (3u << 22) |
+                    (rw << 24) | (3u << 26);
+            SetThreadContext(skyWatchArgs.thread, &c);
+        }
+        ResumeThread(skyWatchArgs.thread);
+        CloseHandle(skyWatchArgs.thread);
+        return 0;
+    }
+
+    static inline void SkyInstallZoomWatch() {
+        static bool installed = false;
+        if (installed || (!skyMapZoomWatch && !skyMapZoomWatchReads)) return;
+        installed = true;
+        const std::string logPath = skyMenuOptions.path + ".zoomwatch.log";
+        skyWatchLogFile = CreateFileA(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                      CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (skyWatchLogFile == INVALID_HANDLE_VALUE) return;
+        AddVectoredExceptionHandler(1, SkyZoomWatchHandler);
+        HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT,
+                               FALSE, GetCurrentThreadId());
+        if (!th) return;
+        skyWatchArgs = { th,
+            reinterpret_cast<uintptr_t>(&FrontEndMenuManager.m_fMapZoom),
+            reinterpret_cast<uintptr_t>(&FrontEndMenuManager.m_fMapBaseX),
+            reinterpret_cast<uintptr_t>(&FrontEndMenuManager.m_fMapBaseY) };
+        HANDLE t = CreateThread(nullptr, 0, SkyZoomWatchThread, nullptr, 0, nullptr);
+        if (t) CloseHandle(t); else CloseHandle(th);
+    }
+
+    static inline void InstallMapZoomRange() {
+        if (!skyMapZoomEnabled) return;
+        // Each of these four instructions must still carry an absolute pointer into the
+        // exe's own data. Anything else means another mod already owns the site (for
+        // example MapFix.asi), so leave the whole range alone.
+        static const uintptr_t sites[] = { 0x57831C, 0x577E6C, 0x57864C, 0x5784B1 };
+        for (uintptr_t site : sites) {
+            const uint32_t operand = *reinterpret_cast<const uint32_t*>(site);
+            if (operand < 0x00400000u || operand > 0x00E00000u) return;
+        }
+        plugin::patch::SetFloat(0x57453D, skyMapZoomMax);
+        plugin::patch::SetFloat(0x858F48, skyMapZoomMin);
+        for (uintptr_t site : sites)
+            plugin::patch::SetPointer(site, &skyMapZoomScale);
+    }
+#endif
+
+    static inline bool SkyMapNavInputActive() {
+        CPad* pad = CPad::GetPad(0);
+        if (!pad) return false;
+        const auto& k = pad->NewKeyState;
+        const auto& st = pad->NewState;
+        return k.left || k.right || k.up || k.down ||
+            st.DPadLeft || st.DPadRight || st.DPadUp || st.DPadDown ||
+            std::abs(static_cast<int>(st.LeftStickX)) > 20 ||
+            std::abs(static_cast<int>(st.LeftStickY)) > 20 ||
+            pad->NewMouseControllerState.lmb;
+    }
+
+    static inline void SkyUpdateMapZoom(CMenuManager* menu) {
+        if (!skyMapZoomEnabled || !skyMapZoomOwnInput || !menu ||
+            menu->m_nCurrentMenuPage != MENUPAGE_MAP ||
+            (currentInput != INPUT_STANDARD && currentInput != INPUT_TAB) || menuState != STATE_IDLE) {
+            skyZoomOwned = false;
+            skyZoomPrevValid = false;
+            skyZoomRejectFrames = 0;
+            skyZoomAnchorSet = false; skyPadScrollPendX = skyPadScrollPendY = 0.0f;
+            return;
+        }
+
+        // Frame time (seconds), clamped so a hitch can't cause a jump.
+        static LARGE_INTEGER freq = {}, last = {};
+        if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+        LARGE_INTEGER now; QueryPerformanceCounter(&now);
+        float dt = last.QuadPart ? static_cast<float>(now.QuadPart - last.QuadPart) / static_cast<float>(freq.QuadPart) : 0.016f;
+        last = now;
+        dt = (std::min)(0.1f, (std::max)(0.0005f, dt));
+
+        if (!skyZoomOwned) {
+            // Adopt whatever zoom the map opened with.
+            skyZoomValue = skyZoomTarget = menu->m_fMapZoom;
+            skyZoomOwned = true;
+            skyZoomAnchorSet = false;
+        }
+        if (skyZoomKx <= 0.0f && SCREEN_WIDTH > 0.0f && SCREEN_HEIGHT > 0.0f) {
+            skyZoomKx = 853.333f / SCREEN_WIDTH;
+            skyZoomKy = 448.0f / SCREEN_HEIGHT;
+        }
+        const float oldZoom = skyZoomValue;
+        const float natZoom = menu->m_fMapZoom;
+        const float natBaseX = menu->m_fMapBaseX;
+        const float natBaseY = menu->m_fMapBaseY;
+        const float mouseX = static_cast<float>(menu->m_nMousePosX);
+        const float mouseY = static_cast<float>(menu->m_nMousePosY);
+        ++skyZoomDbgFrame;
+
+        const bool wheelUp = GetWheelUp();
+        const bool wheelDown = GetWheelDown();
+        const bool wheel = wheelUp || wheelDown;
+        const bool nativeMoved = skyZoomPrevValid && oldZoom > 0.0f &&
+            std::fabs(natZoom - oldZoom) > 1e-3f;
+        const bool nav = SkyMapNavInputActive();
+
+        if (wheel) {
+            // Anchor: the game zooms around the cursor, and on the first frame of a notch
+            // its map shift gives that anchor exactly (base' = A - (A - base) * ratio).
+            // Later frames of the notch, and any frame where the game clamps the position,
+            // give unusable values, so a sample is accepted only when it agrees with the
+            // cursor model; otherwise the model is used.
+            float ax = (skyMapZoomToCursor ? mouseX : SCREEN_WIDTH * 0.5f) * skyZoomKx;
+            float ay = (skyMapZoomToCursor ? mouseY : SCREEN_HEIGHT * 0.5f) * skyZoomKy;
+            if (skyMapZoomToCursor && nativeMoved) {
+                const float rn = natZoom / oldZoom;
+                if (std::fabs(rn - 1.0f) > 1e-4f) {
+                    const float inv = 1.0f / (1.0f - rn);
+                    const float dx = (natBaseX - rn * skyZoomPrevBaseX) * inv;
+                    const float dy = (natBaseY - rn * skyZoomPrevBaseY) * inv;
+                    const float ex = std::fabs(dx - ax), ey = std::fabs(dy - ay);
+                    if (ex < 0.06f * 853.0f) { if (ex < 0.03f * 853.0f && mouseX > 50.0f) skyZoomKx += 0.5f * (dx / mouseX - skyZoomKx); ax = dx; }
+                    if (ey < 0.06f * 448.0f) { if (ey < 0.03f * 448.0f && mouseY > 50.0f) skyZoomKy += 0.5f * (dy / mouseY - skyZoomKy); ay = dy; }
+                }
+            }
+            if (skyMapZoomToCursor && skyProbeResultValid) {
+                // Exact anchor straight from the game's own wheel handler.
+                ax = skyProbeAx;
+                ay = skyProbeAy;
+                if (mouseX > 50.0f) skyZoomKx += 0.5f * (ax / mouseX - skyZoomKx);
+                if (mouseY > 50.0f) skyZoomKy += 0.5f * (ay / mouseY - skyZoomKy);
+            }
+            skyZoomAx = ax;
+            skyZoomAy = ay;
+            skyZoomAnchorSet = true;
+
+            skyZoomPadAnchor = false; // SKYUI_MAP_ZOOM_PAD
+            const float f = 1.0f + skyMapZoomStep * 0.01f;
+            skyZoomTarget = wheelUp ? skyZoomTarget * f : skyZoomTarget / f;
+            if (!(skyZoomTarget == skyZoomTarget)) skyZoomTarget = skyMapZoomMax;
+            skyZoomTarget = (std::min)(skyMapZoomMax, (std::max)(skyMapZoomMin, skyZoomTarget));
+        }
+        // SKYUI_MAP_ZOOM_PAD: hold L2 = zoom in, R2 = zoom out; partial trigger = slower.
+        // No pointer with a controller, so the zoom anchors on the screen centre.
+        if (skyPadZoomIn > 0.0f || skyPadZoomOut > 0.0f) {
+            const float dir = skyPadZoomIn > 0.0f ? skyPadZoomIn : -skyPadZoomOut;
+            if (!wheel) {
+                skyZoomAx = SCREEN_WIDTH * 0.5f * skyZoomKx;
+                skyZoomAy = SCREEN_HEIGHT * 0.5f * skyZoomKy;
+                skyZoomAnchorSet = true;
+                skyZoomPadAnchor = true;
+            }
+            const float rate = std::log(1.0f + skyMapZoomStep * 0.01f) * skyMapZoomPadSpeed;
+            skyZoomTarget *= std::exp(dir * rate * dt);
+            if (!(skyZoomTarget == skyZoomTarget)) skyZoomTarget = skyMapZoomMax;
+            skyZoomTarget = (std::min)(skyMapZoomMax, (std::max)(skyMapZoomMin, skyZoomTarget));
+        }
+        // Ease toward the target (frame-rate independent), or jump there.
+        if (skyZoomValue != skyZoomTarget) {
+            if (skyMapZoomSmooth) {
+                skyZoomValue += (skyZoomTarget - skyZoomValue) * (1.0f - std::exp(-skyMapZoomSmoothSpeed * dt));
+                if (std::fabs(skyZoomTarget - skyZoomValue) < skyZoomTarget * 5e-4f) skyZoomValue = skyZoomTarget;
+            } else {
+                skyZoomValue = skyZoomTarget;
+            }
+        }
+        menu->m_fMapZoom = skyZoomValue;
+
+        const bool animating = skyZoomValue != oldZoom;
+        // While the player scrolls, the game's own move is the reference; otherwise ours.
+        const float refX = nav ? natBaseX : skyZoomPrevBaseX;
+        const float refY = nav ? natBaseY : skyZoomPrevBaseY;
+        bool rejected = false;
+        if (skyZoomPrevValid) {
+            if (animating && skyZoomAnchorSet && oldZoom > 0.0f) {
+                const float ratio = skyZoomValue / oldZoom;
+                menu->m_fMapBaseX = skyZoomAx - (skyZoomAx - refX) * ratio;
+                menu->m_fMapBaseY = skyZoomAy - (skyZoomAy - refY) * ratio;
+            } else if (nativeMoved || (!nav && (skyMapLockPosition || skyZoomRejectFrames > 0))) {
+                // Discard the game's own wheel shift and its position clamp.
+                menu->m_fMapBaseX = skyZoomPrevBaseX;
+                menu->m_fMapBaseY = skyZoomPrevBaseY;
+                rejected = true;
+            } else if (nav && !CPad::GetPad(0)->NewMouseControllerState.lmb) {
+                // SKYUI_MAP_PAD_SCROLL: the game's scroll speed does not grow with zoom, so at high zoom
+                // it crawls. Scale the game's own movement (stick / d-pad / arrows); mouse drag is excluded.
+                const float padScroll = skyMapPadScrollSpeed * (std::max)(1.0f,
+                    skyMapPadScrollRefZoom > 0.0f ? skyZoomValue / skyMapPadScrollRefZoom : 1.0f);
+                // SKYUI_MAP_ZOOM_PAD_V5: at a map edge the game clamps the map back inside its bounds. That clamp
+                // arrives here as a step AGAINST the direction being held; it used to be scaled up and drag the
+                // map back. Only steps in the held direction are used.
+                {
+                    const CPad* sp = CPad::GetPad(0);
+                    const int dirX = (sp->NewState.DPadRight || sp->NewState.LeftStickX > 24) ? 1 : ((sp->NewState.DPadLeft || sp->NewState.LeftStickX < -24) ? -1 : 0);
+                    const int dirY = (sp->NewState.DPadDown || sp->NewState.LeftStickY > 24) ? 1 : ((sp->NewState.DPadUp || sp->NewState.LeftStickY < -24) ? -1 : 0);
+                    static int lastDirX = 0, lastDirY = 0;
+                    if (dirX != lastDirX) { skyScrollSignX = 0; lastDirX = dirX; }
+                    if (dirY != lastDirY) { skyScrollSignY = 0; lastDirY = dirY; }
+                }
+                float stepX = natBaseX - skyZoomPrevBaseX;
+                float stepY = natBaseY - skyZoomPrevBaseY;
+                auto keepDirection = [](float& step, int& sign) {
+                    if (step == 0.0f) return;
+                    const int s = step > 0.0f ? 1 : -1;
+                    if (sign == 0) sign = s;
+                    else if (s != sign) step = 0.0f;
+                };
+                keepDirection(stepX, skyScrollSignX);
+                keepDirection(stepY, skyScrollSignY);
+                skyPadScrollPendX += stepX * padScroll;
+                skyPadScrollPendY += stepY * padScroll;
+                menu->m_fMapBaseX = skyZoomPrevBaseX;
+                menu->m_fMapBaseY = skyZoomPrevBaseY;
+            }
+            // SKYUI_MAP_ZOOM_PAD_V4: glide the collected scroll in (keeps going briefly after you let go)
+            if (!nav) skyScrollSignX = skyScrollSignY = 0;
+            if (std::fabs(skyPadScrollPendX) > 0.001f || std::fabs(skyPadScrollPendY) > 0.001f) {
+                const float glideK = skyMapPadScrollGlide > 0.0f ? 1.0f - std::exp(-skyMapPadScrollGlide * dt) : 1.0f;
+                float gx = skyPadScrollPendX * glideK;
+                float gy = skyPadScrollPendY * glideK;
+                bool cutX = false, cutY = false;
+                if (skyMapEdgeStop) {
+                    // SKYUI_MAP_ZOOM_PAD_V5: the map reaches ~0.933 (x) / ~0.970 (y) of the zoom value either side
+                    // of its centre (measured on screen); the screen is 853.333 x 448 map units. Stop scrolling when a
+                    // map edge reaches the screen edge; a map smaller than the screen stays centred. A position that
+                    // is already past an edge (after zooming) may only move back inward.
+                    const float hx = 0.9329f * skyZoomValue;
+                    const float hy = 0.9700f * skyZoomValue;
+                    const float em = skyMapEdgeMargin;
+                    const float loX = (2.0f * hx <= 853.333f) ? 426.667f : 853.333f - hx - em;
+                    const float hiX = (2.0f * hx <= 853.333f) ? 426.667f : hx + em;
+                    const float loY = (2.0f * hy <= 448.0f) ? 224.0f : 448.0f - hy - em;
+                    const float hiY = (2.0f * hy <= 448.0f) ? 224.0f : hy + em;
+                    auto limitAxis = [](float cur, float move, float lo, float hi) -> float {
+                        const float next = cur + move;
+                        if (next > hi) return cur > hi ? (std::min)(move, 0.0f) : hi - cur;
+                        if (next < lo) return cur < lo ? (std::max)(move, 0.0f) : lo - cur;
+                        return move;
+                    };
+                    const float ax = limitAxis(menu->m_fMapBaseX, gx, loX, hiX);
+                    const float ay = limitAxis(menu->m_fMapBaseY, gy, loY, hiY);
+                    cutX = (ax != gx);
+                    cutY = (ay != gy);
+                    gx = ax;
+                    gy = ay;
+                }
+                menu->m_fMapBaseX += gx;
+                menu->m_fMapBaseY += gy;
+                skyPadScrollPendX = cutX ? 0.0f : skyPadScrollPendX - gx;
+                skyPadScrollPendY = cutY ? 0.0f : skyPadScrollPendY - gy;
+            }
+            if (wheel || nativeMoved || animating) skyZoomRejectFrames = 24;
+            else if (nav) skyZoomRejectFrames = 0;
+            else if (skyZoomRejectFrames > 0) --skyZoomRejectFrames;
+        }
+        if (wheel || nativeMoved || skyZoomDbgTail > 0) {
+            SkyZoomLog("F%d %s mouse=%d,%d | game: zoom=%.3f base=%.2f,%.2f | prevBase=%.2f,%.2f oldZoom=%.3f | anchor=%.2f,%.2f k=%.4f,%.4f | ours: zoom=%.3f target=%.3f base=%.2f,%.2f rej=%d nav=%d\n",
+                skyZoomDbgFrame, wheelUp ? "WHEEL_UP" : (wheelDown ? "WHEEL_DOWN" : (nativeMoved ? "(game-moved)" : "(after)")),
+                menu->m_nMousePosX, menu->m_nMousePosY,
+                natZoom, natBaseX, natBaseY, skyZoomPrevBaseX, skyZoomPrevBaseY, oldZoom,
+                skyZoomAx, skyZoomAy, skyZoomKx, skyZoomKy,
+                skyZoomValue, skyZoomTarget, menu->m_fMapBaseX, menu->m_fMapBaseY, rejected ? 1 : 0, nav ? 1 : 0);
+            skyZoomDbgTail = (wheel || nativeMoved) ? 3 : skyZoomDbgTail - 1;
+        }
+    }
+
+    // Screen centre of the map's coordinate space (853.33 x 448 units).
+    static constexpr float SKY_PROBE_CX = 426.667f;
+    static constexpr float SKY_PROBE_CY = 224.0f;
+
+    // SKYUI_MAP_ZOOM_PAD: run before the game's Process. Captures the trigger levels for SkyUI's own
+    // zoom (L2 = in, R2 = out, same in both control layouts) and hides L2/R2 from the game's map
+    // input, which would otherwise zoom and shift the map on its own.
+    static inline void SkyPadZoomBeforeProcess(CMenuManager* menu) {
+        // SKYUI_PERF_CLEANUP: runs every frame, gameplay included; outside the pause menu it costs
+        // nothing (no pad reads, no system calls).
+        skyPadZoomIn = skyPadZoomOut = 0.0f;
+        if (!menu || !menu->m_bMenuActive) return;
+        CPad* pad = CPad::GetPad(0);
+        if (!pad) return;
+        {   // which device was used last (own tracking; GInput's flag is only the fallback before any input)
+            const auto& ps = pad->NewState;
+            const auto& ms = pad->NewMouseControllerState;
+            bool mouseAct = ms.lmb || ms.wheelUp || ms.wheelDown;
+            static POINT lastCursor = {};
+            static bool haveCursor = false;
+            POINT cp = {};
+            if (GetCursorPos(&cp)) {
+                if (haveCursor && (std::abs(cp.x - lastCursor.x) > 1 || std::abs(cp.y - lastCursor.y) > 1)) mouseAct = true;
+                lastCursor = cp;
+                haveCursor = true;
+            }
+            const bool padAct = ps.DPadUp || ps.DPadDown || ps.DPadLeft || ps.DPadRight ||
+                ps.LeftShoulder1 || ps.LeftShoulder2 || ps.RightShoulder1 || ps.RightShoulder2 ||
+                ps.ButtonCross || ps.ButtonCircle || ps.ButtonSquare || ps.ButtonTriangle ||
+                ps.Start || ps.Select ||
+                std::abs(static_cast<int>(ps.LeftStickX)) > 24 || std::abs(static_cast<int>(ps.LeftStickY)) > 24;
+            if (mouseAct) skyMapLastDevice = 2;
+            else if (padAct) skyMapLastDevice = 1;
+        }
+        if (menu->m_nCurrentMenuPage != MENUPAGE_MAP) return;
+        if (skyMapZoomPadSpeed <= 0.0f || !skyMapZoomEnabled || !skyMapZoomOwnInput) return;
+        // SkyUI owns the map zoom: L2/R2 are always hidden from the game's own map zoom (it would also
+        // nudge the map pointer). They zoom the map only when the page is ready (tab focus or inside).
+        if ((currentInput == INPUT_STANDARD || currentInput == INPUT_TAB) && menuState == STATE_IDLE) {
+            constexpr int kThreshold = 24;
+            const int l2 = pad->NewState.LeftShoulder2;
+            const int r2 = pad->NewState.RightShoulder2;
+            if (l2 >= kThreshold && r2 < kThreshold) skyPadZoomIn = l2 / 255.0f;
+            else if (r2 >= kThreshold && l2 < kThreshold) skyPadZoomOut = r2 / 255.0f;
+        }
+        pad->NewState.LeftShoulder2 = 0;
+        pad->NewState.RightShoulder2 = 0;
+    }
+
+    // SKYUI_MAP_ZOOM_PAD_V4: true while the controller is the device in use. Own tracking (any pad
+    // input vs any mouse movement/click/wheel); GInput's flag is only the fallback before any input.
+    static inline bool SkyMapPadInUse() {
+        return skyMapLastDevice == 1 || (skyMapLastDevice == 0 && HasPadInHands());
+    }
+
+    // SKYUI_MAP_ZOOM_UNHOOK_WSF (per frame): the Widescreen Fix hooks four places in the map code and
+    // clamps m_fMapBaseX/Y there, which overrides SkyUI's cursor-anchored position. While the mouse
+    // drives the map those hooks are replaced by the stock bytes. The moment the controller takes
+    // over, or the map closes, the Widescreen Fix's own bytes are put back exactly as they were, so
+    // its pointer/transform maths and the in-game radar stay intact.
+    static inline void SkyApplyWsfMapHooks(bool wantUnhook) {
+        struct Site { uintptr_t addr; uint8_t len; uint8_t stock[10]; };
+        static const Site sites[] = {
+            { 0x575246, 9,  { 0xD9, 0x47, 0x64, 0x8B, 0x2D, 0x48, 0x70, 0xC1, 0x00 } },
+            { 0x573D24, 10, { 0xD9, 0x43, 0x64, 0x55, 0xD8, 0x0D, 0xA0, 0xF0, 0x85, 0x00 } },
+            { 0x58337B, 6,  { 0xD9, 0x05, 0xB0, 0x67, 0xBA, 0x00 } },
+            { 0x5834A1, 6,  { 0xD9, 0x05, 0xAC, 0x67, 0xBA, 0x00 } },
+        };
+        static uint8_t saved[4][10] = {};
+        static bool haveSaved[4] = {};
+        static int state = -1;                    // -1 undecided, 0 hooked, 1 unhooked
+        const int want = wantUnhook ? 1 : 0;
+        if (state == want) return;
+        state = want;
+        for (int i = 0; i < 4; ++i) {
+            const Site& s = sites[i];
+            uint8_t* p = reinterpret_cast<uint8_t*>(s.addr);
+            const uint8_t* src = nullptr;
+            const char* what = nullptr;
+            if (want == 1) {
+                if (std::memcmp(p, s.stock, s.len) == 0) what = "already stock";
+                else if (p[0] == 0xE9) {
+                    std::memcpy(saved[i], p, s.len);
+                    haveSaved[i] = true;
+                    src = s.stock;
+                    what = "stock bytes written";
+                } else what = "left alone (not a jump)";
+            } else if (haveSaved[i]) {
+                src = saved[i];
+                what = "widescreen-fix bytes restored";
+            } else {
+                continue;
+            }
+            if (src) {
+                DWORD old = 0;
+                if (VirtualProtect(p, s.len, PAGE_EXECUTE_READWRITE, &old)) {
+                    std::memcpy(p, src, s.len);
+                    VirtualProtect(p, s.len, old, &old);
+                    FlushInstructionCache(GetCurrentProcess(), p, s.len);
+                } else {
+                    what = "VirtualProtect failed";
+                }
+            }
+            SkyZoomLog("wsf-hook %08X: %s\n", static_cast<unsigned>(s.addr), what);
+        }
+    }
+
+    // Call before the game's CMenuManager::Process.
+    static inline void SkyProbeBeforeProcess(CMenuManager* menu) {
+        skyProbeActive = false;
+        skyProbeResultValid = false;
+        if (!skyMapZoomEnabled || !skyMapZoomOwnInput || !menu || !skyZoomOwned || !skyZoomPrevValid ||
+            menu->m_nCurrentMenuPage != MENUPAGE_MAP ||
+            currentInput != INPUT_STANDARD || menuState != STATE_IDLE)
+            return;
+        CPad* pad = CPad::GetPad(0);
+        if (!pad) return;
+        const bool up = pad->NewMouseControllerState.wheelUp != 0;
+        const bool down = pad->NewMouseControllerState.wheelDown != 0;
+        if (!up && !down) return;
+
+        skyProbeSavedZoom = menu->m_fMapZoom;
+        skyProbeSavedBaseX = menu->m_fMapBaseX;
+        skyProbeSavedBaseY = menu->m_fMapBaseY;
+        skyProbeZoomUsed = (std::min)(skyMapZoomMax, (std::max)(skyMapZoomMin, 600.0f));
+        skyProbeDir = up ? 1 : -1;
+        menu->m_fMapZoom = skyProbeZoomUsed;
+        menu->m_fMapBaseX = SKY_PROBE_CX;
+        menu->m_fMapBaseY = SKY_PROBE_CY;
+        skyProbeActive = true;
+    }
+
+    // Call right after the game's CMenuManager::Process.
+    static inline void SkyProbeAfterProcess(CMenuManager* menu) {
+        if (!skyProbeActive || !menu) return;
+        skyProbeActive = false;
+        const float zg = menu->m_fMapZoom;
+        const float bx = menu->m_fMapBaseX;
+        const float by = menu->m_fMapBaseY;
+        const float zp = skyProbeZoomUsed;
+        // Always put the real state back, whatever the game did to the probe state.
+        menu->m_fMapZoom = skyProbeSavedZoom;
+        menu->m_fMapBaseX = skyProbeSavedBaseX;
+        menu->m_fMapBaseY = skyProbeSavedBaseY;
+
+        if (menu->m_nCurrentMenuPage != MENUPAGE_MAP || !(zg == zg) || zp <= 0.0f) return;
+        const float rn = zg / zp;
+        const bool signOk = skyProbeDir > 0 ? rn > 1.0f : rn < 1.0f;
+        if (!signOk || std::fabs(rn - 1.0f) > 0.3f || std::fabs(rn - 1.0f) < 1e-4f) return;
+        const float inv = 1.0f / (1.0f - rn);
+        const float ax = (bx - rn * SKY_PROBE_CX) * inv;
+        const float ay = (by - rn * SKY_PROBE_CY) * inv;
+        // Must land on the visible map area, otherwise the probe was clamped: ignore it.
+        if (!(ax == ax) || !(ay == ay) || ax < -50.0f || ax > 903.0f || ay < -50.0f || ay > 498.0f) return;
+        skyProbeAx = ax;
+        skyProbeAy = ay;
+        skyProbeResultValid = true;
+    }
+
+    // SKYUI_MAP_ZOOM_NATIVE_LIMIT
+    // With own_input = 0 the game does the wheel zoom itself (cursor anchor, steps,
+    // position limits). Its extended range has no reliable top/bottom stop, so a step
+    // can overshoot and the zoom, map position and grid lines blow up. After each game
+    // step, if the zoom left [zoom_out_min, zoom_in_max], redo that same step so it
+    // lands exactly on the limit, using the anchor implied by the game's own shift.
+    static inline void SkyClampNativeZoom(CMenuManager* menu) {
+        if (!skyMapZoomEnabled || skyMapZoomOwnInput || !menu ||
+            menu->m_nCurrentMenuPage != MENUPAGE_MAP ||
+            currentInput != INPUT_STANDARD || menuState != STATE_IDLE) {
+            skyClampPrevValid = false;
+            return;
+        }
+        float z = menu->m_fMapZoom;
+        if (!(z == z) || z <= 0.0f)   // never let a bad value reach the renderer
+            z = skyClampPrevValid ? skyClampPrevZoom : skyMapZoomMax;
+        const float zc = (std::min)(skyMapZoomMax, (std::max)(skyMapZoomMin, z));
+        if (zc != menu->m_fMapZoom) {
+            if (skyClampPrevValid && skyClampPrevZoom > 0.0f) {
+                const float rn = z / skyClampPrevZoom;
+                const float ratio = zc / skyClampPrevZoom;
+                if (std::fabs(rn - 1.0f) > 1e-4f) {
+                    const float inv = 1.0f / (1.0f - rn);
+                    const float ax = (menu->m_fMapBaseX - rn * skyClampPrevBaseX) * inv;
+                    const float ay = (menu->m_fMapBaseY - rn * skyClampPrevBaseY) * inv;
+                    menu->m_fMapBaseX = ax - (ax - skyClampPrevBaseX) * ratio;
+                    menu->m_fMapBaseY = ay - (ay - skyClampPrevBaseY) * ratio;
+                } else {
+                    menu->m_fMapBaseX = skyClampPrevBaseX;
+                    menu->m_fMapBaseY = skyClampPrevBaseY;
+                }
+            }
+            menu->m_fMapZoom = zc;
+        }
+        skyClampPrevZoom = menu->m_fMapZoom;
+        skyClampPrevBaseX = menu->m_fMapBaseX;
+        skyClampPrevBaseY = menu->m_fMapBaseY;
+        skyClampPrevValid = true;
+    }
+
+    // SKYUI_MAP_ZOOM_UNHOOK_WSF: INI unhook_wsf_map = 1. The Widescreen Fix hooks four places in the
+    // map code and clamps m_fMapBaseX/Y there (map centred when narrower than the screen), which
+    // overrides our cursor-anchored position on screen. Once, at the first map frame, put the stock
+    // bytes back at those hook sites. A site is only restored if it currently starts with a JMP,
+    // and every result goes to the zoom log.
+    static inline void SkyUnhookWsfMapClamp() {
+        static bool done = false;
+        if (done || !skyMapZoomUnhookWsf) return;
+        done = true;
+        struct Site { uintptr_t addr; uint8_t len; uint8_t stock[10]; };
+        static const Site sites[] = {
+            { 0x575246, 9,  { 0xD9, 0x47, 0x64, 0x8B, 0x2D, 0x48, 0x70, 0xC1, 0x00 } },
+            { 0x573D24, 10, { 0xD9, 0x43, 0x64, 0x55, 0xD8, 0x0D, 0xA0, 0xF0, 0x85, 0x00 } },
+            { 0x58337B, 6,  { 0xD9, 0x05, 0xB0, 0x67, 0xBA, 0x00 } },
+            { 0x5834A1, 6,  { 0xD9, 0x05, 0xAC, 0x67, 0xBA, 0x00 } },
+        };
+        for (const Site& s : sites) {
+            uint8_t* p = reinterpret_cast<uint8_t*>(s.addr);
+            const char* result = "left alone (not a jump)";
+            if (std::memcmp(p, s.stock, s.len) == 0) {
+                result = "already stock";
+            } else if (p[0] == 0xE9) {
+                DWORD old = 0;
+                if (VirtualProtect(p, s.len, PAGE_EXECUTE_READWRITE, &old)) {
+                    std::memcpy(p, s.stock, s.len);
+                    VirtualProtect(p, s.len, old, &old);
+                    FlushInstructionCache(GetCurrentProcess(), p, s.len);
+                    result = "restored to stock";
+                } else {
+                    result = "VirtualProtect failed";
+                }
+            }
+            SkyZoomLog("unhook %08X: %s\n", static_cast<unsigned>(s.addr), result);
+        }
+    }
+
+    // SKYUI_MAP_ZOOM_RADAR_PROBE: INI dump_code = 1 writes <ini>.mapcode.bin once: the live bytes
+    // of the game's map routines (with every other mod's patches), for offline disassembly.
+    // File layout, repeated per range: uint32 start, uint32 size, then the bytes.
+    static inline void SkyDumpMapCode() {
+        static bool done = false;
+        if (done || !skyMapZoomDumpCode) return;
+        done = true;
+        struct Range { uint32_t start, size; };
+        static const Range ranges[] = {
+            { 0x575100, 0x1000 },   // map print routine
+            { 0x57B750, 0x500 },    // menu draw (saves/restores zoom + position around it)
+            { 0x573D00, 0x300 },
+            { 0x5773D0, 0x400 },
+            { 0x583300, 0x600 }     // radar transform helpers
+        };
+        std::ofstream f(skyMenuOptions.path + ".mapcode.bin", std::ios::binary);
+        if (!f) return;
+        for (const Range& r : ranges) {
+            f.write(reinterpret_cast<const char*>(&r), sizeof(r));
+            f.write(reinterpret_cast<const char*>(static_cast<uintptr_t>(r.start)), r.size);
+        }
+    }
+
+    // Called right after the native map draw: remember where the map ended up.
+    static inline void SkyRecordMapBase(CMenuManager* menu) {
+        if (!skyZoomOwned || !menu) return;
+        SkyDumpMapCode(); // SKYUI_MAP_ZOOM_RADAR_PROBE
+        // (Widescreen Fix map hooks are switched per frame in SkyApplyWsfMapHooks)
+        if (skyZoomDbgTail > 0)
+            SkyZoomLog("F%d post-draw: zoom=%.3f base=%.2f,%.2f | radar scale=%.3f origin=%.2f,%.2f\n", skyZoomDbgFrame,
+                menu->m_fMapZoom, menu->m_fMapBaseX, menu->m_fMapBaseY,
+                *reinterpret_cast<const float*>(0xBA67AC), *reinterpret_cast<const float*>(0xBA67B0),
+                *reinterpret_cast<const float*>(0xBA67B4));
+        skyZoomPrevBaseX = menu->m_fMapBaseX;
+        skyZoomPrevBaseY = menu->m_fMapBaseY;
+        skyZoomPrevValid = true;
     }
 
     static inline void UpdateMouse(CMenuManager* _this) {
@@ -1773,6 +2622,26 @@ static inline void CameraPreviewTrace(const char* stage) {
 
     static inline void EscTab(CMenuManager* _this, bool playSound = true) {
 #ifdef GTASA
+        // SKYUI_V254_ADVANCED_BACK_TO_DISPLAY
+        // OG mode only: Advanced Settings belongs to Display, not the tab bar.
+        if (skyOgTab && currentInput == INPUT_STANDARD &&
+            _this->m_nCurrentMenuPage == MENUPAGE_DISPLAY_ADVANCED) {
+            _this->SwitchToNewScreen(MENUPAGE_DISPLAY_SETTINGS);
+            _this->m_nCurrentMenuEntry = 0;
+            _this->m_nHoverOption = 0;
+            currentTab = TAB_DIS;
+            currentInput = INPUT_STANDARD;
+            previousMenuPage = MENUPAGE_DISPLAY_SETTINGS;
+            previousMenuEntry = -1;
+            justEnteredTab = true;
+            if (playSound) {
+                AudioEngine.ReportFrontendAudioEvent(FE_SOUND_BACK, 0.0f, 1.0f);
+            }
+            ClearInput();
+            return;
+        }
+#endif
+#ifdef GTASA
         // SKYUI_GALLERY_FULLVIEW2_V207_BACK
         // Full View 2 -> Full View 1; the next BACK goes to thumbnails.
         if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
@@ -1780,10 +2649,23 @@ static inline void CameraPreviewTrace(const char* stage) {
             !cameraPreviewActive) {
             galleryFullView2 = false;
             galleryFullView = true;
+            if (playSound)
+                AudioEngine.ReportFrontendAudioEvent(FE_SOUND_BACK, 0.0f, 1.0f);
             ClearInput();
             return;
         }
 #endif
+        // SKYUI_GALLERY_NOGRID_BACK_V215
+        // No-grid Full View 1 has no thumbnail level to return to.
+        // Let the normal EscTab() path switch to SkyUI's tab menu.
+        if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            currentInput == INPUT_STANDARD && galleryFullView &&
+            !galleryFullView2 && !skyMenuOptions.tileGallery &&
+            !cameraPreviewActive) {
+            galleryFullView = false;
+            galleryFullView2 = false;
+            // Fall through to the normal tab-menu exit; do not return here.
+        }
         // SKYUI_GALLERY_V3
         // Back from full photograph returns to the thumbnail grid.
         if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
@@ -1808,6 +2690,8 @@ static inline void CameraPreviewTrace(const char* stage) {
             cameraPreviewActive = false;
             galleryFullView = false;
             galleryFullView2 = false;
+            if (playSound)
+                AudioEngine.ReportFrontendAudioEvent(FE_SOUND_BACK, 0.0f, 1.0f);
             return;
         }
 #ifdef GTASA
@@ -1864,10 +2748,58 @@ static inline void CameraPreviewTrace(const char* stage) {
 #endif
     }
 
+#ifdef GTASA
+    // SKYUI_V232_START_ALL_ORDINARY_MENUS
+    // Shared START handling for TAB and STANDARD input modes.
+    // Never synthesize ESC or modify CPad state.
+    static inline bool TryStartResume(CMenuManager* _this) {
+        const CPad* pad = CPad::GetPad(0);
+        const bool down = pad && pad->NewState.Start;
+
+        const bool ready =
+            menuActive &&
+            _this->m_bMenuActive &&
+            !_this->m_bGameNotLoaded &&
+            !_this->m_bSaveMenuActive &&
+            !saveMenuActive &&
+            !SettingsActive() &&
+            menuState == STATE_IDLE &&
+            !_this->m_bStartUpFrontEndRequested &&
+            !_this->m_bShutDownFrontEndRequested &&
+            
+            
+            !saveTabInputBlockedFrame &&
+            
+            /* V233: ordinary Gallery views permitted */
+            skyGInputPad &&
+            SkyGInputIsConnected(skyGInputPad);
+
+        if (!down && !startResumeArmed &&
+            _this->m_bMenuActive &&
+            !_this->m_bGameNotLoaded &&
+            menuState == STATE_IDLE) {
+            startResumeArmed = true;
+        }
+
+        const bool edge = down && !pad->OldState.Start;
+
+        if (!startResumeArmed || !edge || !ready)
+            return false;
+
+        if (!StartResumeBridgeEnabled()) {
+            return false;
+        }
+
+        startResumeArmed = false;
+        ChangeState(STATE_CLOSING);
+        return true;
+    }
+#endif
     static inline void UpdateTab(CMenuManager* _this) {
 #ifdef GTASA
         _this->m_bStandardInput = false;
 #endif
+        
 
         int firstTab = 0;
         int lastTab = tabs.size() - 1;
@@ -1886,7 +2818,7 @@ static inline void CameraPreviewTrace(const char* stage) {
         if (!_this->m_bGameNotLoaded) {
             // Loaded-game pause menu: navigate across all eight SA tabs.
             firstTab = TAB_SAV;
-            lastTab = TAB_GRA;
+            lastTab = skyOgTab ? TAB_DIS : TAB_GRA;
         }
 #endif
 
@@ -1934,7 +2866,10 @@ static inline void CameraPreviewTrace(const char* stage) {
             }
 
             const int32_t firstRowCount =
-                (visibleTabs.size() <= 5) ? 3 : 5;
+                skyOgTab
+                    ? static_cast<int32_t>(
+                        std::min<size_t>(visibleTabs.size(), 4))
+                    : ((visibleTabs.size() <= 5) ? 3 : 5);
             const int32_t secondRowCount =
                 static_cast<int32_t>(visibleTabs.size()) - firstRowCount;
 
@@ -2144,22 +3079,10 @@ static inline void CameraPreviewTrace(const char* stage) {
 
         UpdateMouse(menu);
 
-        const bool linkClick =
-            !menuSettings.active &&
-            menu->m_bShowMouse &&
-            CheckHover(
-                menu,
-                ScaleXKeepCentered(36.0f),
-                ScaleXKeepCentered(360.0f),
-                ScaleY(359.0f),
-                ScaleY(379.0f)
-            ) == 2;
-
+        // SKYUI_V274_F7_ONLY: no Display mouse hotspot or controller Select shortcut.
+        // FKeys[6] is F7 (zero-based F-key indexing).
         const bool ownToggle =
-            (pad->NewKeyState.FKeys[6] && !pad->OldKeyState.FKeys[6]) ||
-            (displayPage &&
-                (linkClick ||
-                 (pad->NewState.Select && !pad->OldState.Select)));
+            pad->NewKeyState.FKeys[6] && !pad->OldKeyState.FKeys[6];
 
         if (ownToggle && currentInput == INPUT_STANDARD) {
             if (menuSettings.active) {
@@ -2389,12 +3312,12 @@ const int count = static_cast<int>(settings.options.size());
         const std::string& key
     ) {
         // Private gallery prompts have no native controller-glyph tokens.
-        if (key == "SK_GDEL") return "DELETE";
-        if (key == "SK_GUD") return "MOVE";
+        if (key == "SK_GDEL") return SkyV284PhotoText("DELETE");
+        if (key == "SK_GUD") return SkyV284PhotoText("MOVE");
         // SKYUI_CAMERA_PREVIEW_SPRITES_V1
-        if (key == "SK_GSKB") return "SKIP BACK";
-        if (key == "SK_GSKF") return "SKIP FORWARD";
-        if (key == "SK_GSCR") return "SCROLL";
+        if (key == "SK_GSKB") return SkyV284PhotoText("SKIP BACK");
+        if (key == "SK_GSKF") return SkyV284PhotoText("SKIP FORWARD");
+        if (key == "SK_GSCR") return SkyV284PhotoText("SCROLL");
         const char* gxtKey = key.c_str();
 
         if (key == "FEDS_SE") {
@@ -2601,7 +3524,40 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         return textLoader.Get(key.c_str());
     }
 
+
     static inline void Process(CMenuManager* _this) {
+#ifdef GTASA
+        // SKYUI_V233_CUSTOM_START_LIFECYCLE
+        // Complete pending START shutdown before external page early returns.
+        if (menuState == STATE_CLOSING) {
+            skyNativeDeleteYesPressed = false;
+            skyNativeDeleteScope = 0;
+            galleryDeleteTargetPath.clear();
+
+            cameraPreviewActive = false;
+            cameraPreviewSaveSuccessActive = false;
+            cameraPreviewPending = false;
+            cameraPreviewStartupRequested = false;
+            cameraPreviewOpenedFrontend = false;
+            cameraPreviewPendingPath.clear();
+            cameraSaveConfirmPath.clear();
+
+            GalleryShutdown();
+            scanGalleryPhotos = true;
+
+            ChangeState(STATE_NONE);
+            EscMenuCompletely(_this);
+            return;
+        }
+
+        if (TryStartResume(_this)) {
+            // Cancel any pending native deletion authorization immediately.
+            skyNativeDeleteYesPressed = false;
+            skyNativeDeleteScope = 0;
+            galleryDeleteTargetPath.clear();
+            return;
+        }
+#endif
 #ifdef GTASA
         // ModLoader page 44 is external to SkyUI's aScreens[], so handle
         // its SkyUI helper state before the KnownMenu() guard.
@@ -2666,6 +3622,14 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             _this->m_bStandardInput = true;
 
             _this->SwitchToNewScreen(MENUPAGE_MODLOADER);
+
+            // SKYUI_V261_MODLOADER_ENTRY_SOUND
+            AudioEngine.ReportFrontendAudioEvent(
+                FE_SOUND_ENTER,
+                0.0f,
+                1.0f
+            );
+
             return;
         }
 
@@ -2813,6 +3777,22 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         currBackgroundPoly.x4 = std::lerp(currBackgroundPoly.x4, tempBackgroundPoly.x4, f);
         currBackgroundPoly.y4 = std::lerp(currBackgroundPoly.y4, tempBackgroundPoly.y4, f);
 #elif GTASA
+        // SKYUI_V319_HELPER_SLOT_REFRESH
+        // The helper slots are filled at the start of Process(), but Back/Select can change
+        // the page or gallery view later in the same frame, so the draw saw the OLD slots
+        // with the NEW layout for one frame (the wrong helper flashing at the lower right).
+        // The setup below is now a lambda that is re-run if that state changed.
+        static uint32_t skyHelperSigAtSlots = 0;
+        auto skyHelperSig = [&]() -> uint32_t {
+            return (static_cast<uint32_t>(_this->m_nCurrentMenuPage) & 0xFFu) |
+                   (static_cast<uint32_t>(currentInput) << 8) |
+                   (galleryFullView ? (1u << 12) : 0u) |
+                   (galleryFullView2 ? (1u << 13) : 0u) |
+                   (galleryDeleteConfirmActive ? (1u << 14) : 0u) |
+                   (cameraPreviewActive ? (1u << 15) : 0u) |
+                   (numGalleryPhotos > 1 ? (1u << 16) : 0u);
+        };
+        auto skyApplyHelperSlots = [&](bool runGallery) {
         // Left
         SetHelpText(0, "FE_HLPH");
 
@@ -2860,7 +3840,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 if (cameraPreviewActive && !galleryDeleteConfirmActive) {
                     // V1.9: no Delete, Skip, Scroll or Gallery helpers.
                     ClearHelpText();
-                    ProcessGallery(_this);
+                    if (runGallery) ProcessGallery(_this);
                     break;
                 }
 
@@ -2874,7 +3854,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                     SetHelpText(3, numGalleryPhotos > 1 ? "SK_GSKF" : std::string());
                     SetHelpText(4, numGalleryPhotos > 1 ? "SK_GSCR" : std::string());
                     SetHelpText(5, std::string());
-                    ProcessGallery(_this);
+                    if (runGallery) ProcessGallery(_this);
                     break;
                 }
 
@@ -2891,17 +3871,20 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                     SetHelpText(4, numGalleryPhotos > 1
                         ? "FE_HLPF" : std::string());
                     SetHelpText(5,
-                        skyMenuOptions.galleryHelperEnabled &&
+                        skyMenuOptions.galleryHelperEnabled && galleryShowSaveHelper &&
                         (!skyMenuOptions.tileGallery || galleryFullView)
                             ? "FE_HLPW" : std::string());
                 }
-                ProcessGallery(_this);
+                if (runGallery) ProcessGallery(_this);
             }
             else if (numGalleryPhotos <= 0) {
                 SetHelpText(0, std::string());
             }
             break;
         }
+        };
+        skyApplyHelperSlots(true);
+        skyHelperSigAtSlots = skyHelperSig();
 #endif
 
         if (timeToWaitBeforeStateChange != -1 && timeToWaitBeforeStateChange < CTimer::m_snTimeInMillisecondsPauseMode) {
@@ -2947,6 +3930,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 #endif
             } break;
             case STATE_IDLE: {
+
                 switch (currentInput) {
                 case INPUT_TAB:
                     UpdateMouse(_this);
@@ -3006,6 +3990,13 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             if (_this->m_nCurrentMenuPage == MENUPAGE_STATS)
                 statsScrollY -= (CTimer::m_snTimeInMillisecondsPauseMode - previousTimeInMilliseconds) * 0.01f;
         }
+#ifdef GTASA
+        // SKYUI_V319_HELPER_SLOT_REFRESH
+        if (skyHelperSig() != skyHelperSigAtSlots) {
+            skyApplyHelperSlots(false);
+            skyHelperSigAtSlots = skyHelperSig();
+        }
+#endif
         if (timeToVibrate != 0 && timeToVibrate < CTimer::m_snTimeInMillisecondsPauseMode) {
             timeToVibrate = 0;
             CPad::GetPad(0)->StopShaking(0);
@@ -3037,6 +4028,11 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                 if (!SkyControllerSystemAvailable()) { str = textLoader.Get("SK_NOGI"); break; }
                 str = prefsVibration ? textLoader.Get("FEM_ON") : textLoader.Get("FEM_OFF");
                 break;
+#ifdef GTASA
+            case MENUACTION_SKYUI_CONTROLLER_TYPE:
+                str = controllerPlayStationButtons ? "PLAYSTATION" : "XBOX";
+                break;
+#endif
 #ifdef GTASA
             case MENUACTION_SKYUI_ASPECT:
                 {
@@ -3186,6 +4182,13 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                     SetFocus();
                 }
                 return 1;
+#ifdef GTASA
+            case MENUACTION_SKYUI_CONTROLLER_TYPE:
+                controllerPlayStationButtons = !controllerPlayStationButtons;
+                SaveSettings();
+                SetFocus();
+                return 1;
+#endif
 #ifdef GTAVC
             case MENUACTION_SWITCH_DISPLAY_ADVANCED:
                 if (IsCurrentScreenCustom(_this))
@@ -3411,9 +4414,73 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
     }
 #endif
 
+#ifdef GTASA
+    // SKYUI_V269_UNIFIED_FRAME_PHASE1
+    // Central 16:9 layout reference: preserves native map projection.
+    // SKYUI_V270_BOUNDED_CHROME
+    // SKYUI_V271_ADAPTIVE_4X3_FRAME
+    // SKYUI_V275_INITIAL_OG_SINGLE_ROW_Y421
+    // SKYUI_V272_VERTICAL_MAP_ANCHORS
+    // SKYUI_V273_BIG_MAP_TRUE_CENTER
+    // 16:9 reference, 4:3 responsive minimum. Native game rendering unchanged.
+    struct SkyV267Frame { float left, top, width, height; };
+    static inline SkyV267Frame GetSkyV267Frame() {
+        const float sw = static_cast<float>(SCREEN_WIDTH);
+        const float sh = static_cast<float>(SCREEN_HEIGHT);
+        if (sw <= 0.0f || sh <= 0.0f)
+            return { 0.0f, 0.0f, sw, sh };
+
+        constexpr float minAspect = 4.0f / 3.0f;
+        constexpr float maxAspect = 16.0f / 9.0f;
+        const float actualAspect = sw / sh;
+        const float layoutAspect = std::max(minAspect, std::min(maxAspect, actualAspect));
+
+        // Inscribe the bounded layout into the actual window; never crop it.
+        const float frameW = std::min(sw, sh * layoutAspect);
+        const float frameH = frameW / layoutAspect;
+        return {
+            (sw - frameW) * 0.5f,
+            (sh - frameH) * 0.5f,
+            frameW,
+            frameH
+        };
+    }
+static inline float SkyV267X(float x) {
+        const auto f = GetSkyV267Frame();
+        return f.left + (x / 640.0f) * f.width;
+    }
+    static inline float SkyV267Y(float y) {
+        const auto f = GetSkyV267Frame();
+        return f.top + (y / 448.0f) * f.height;
+    }
+    static inline float SkyV267Right(float margin) {
+        return SkyV267X(640.0f - margin);
+    }
+    static inline float SkyV270SizeX(float amount) {
+        return amount * GetSkyV267Frame().width / 640.0f;
+    }
+    static inline float SkyV270SizeY(float amount) {
+        return amount * GetSkyV267Frame().height / 448.0f;
+    }
+    // SKYUI_ULTRAWIDE_HELPER_FIX
+    // Same as ScaleX(), but capped to the 16:9 layout frame. Identical to ScaleX()
+    // at 16:9 and narrower; on ultrawide it stops X growing while Y does not, so
+    // helper text/gaps keep their proportions instead of stretching.
+    static inline float SkyHelperScaleX(float amount) {
+        const float sw = static_cast<float>(SCREEN_WIDTH);
+        if (sw <= 0.0f) return ScaleX(amount);
+        return ScaleX(amount) * GetSkyV267Frame().width / sw;
+    }
+#endif
     static inline void DrawHeader(CMenuManager* _this) {
         if (SettingsActive())
             return;
+#ifdef GTASA
+        // V293: hide the gallery title on Full View 2 only.
+        if (_this && _this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            galleryFullView && galleryFullView2 && !cameraPreviewActive)
+            return;
+#endif
 #ifdef GTA3
 #ifdef LC01
         CFont::SetPropOn();
@@ -3426,7 +4493,7 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
         CFont::SetColor(CRGBA(HUD_COLOUR_RED_LC01, GetAlpha()));
         CFont::SetFontStyle(2);
         CFont::SetScale(ScaleX(1.0f), ScaleY(1.8f));
-        CFont::PrintString(ScaleX(26.0f + GetMenuOffsetX()), ScaleY(18.0f), UpperCase(textLoader.Get(tabs.at(currentTab).str)));
+        CFont::PrintString(ScaleX(26.0f + GetMenuOffsetX()), ScaleY(18.0f), UpperCase(SkyV284PhotoText(textLoader.Get(tabs.at(currentTab).str))));
 #else
         CFont::SetPropOn();
         CFont::SetBackgroundOff();
@@ -3440,11 +4507,11 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
 
         if (_this->m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS) {
             CFont::SetScale(ScaleX(0.8f), ScaleY(1.2f));
-            CFont::PrintString(SCREEN_WIDTH - ScaleX(44.0f + GetMenuOffsetX()), ScaleY(DEFAULT_SCREEN_HEIGHT - 74.0f), UpperCase(textLoader.Get(tabs.at(currentTab).str)));
+            CFont::PrintString(SCREEN_WIDTH - ScaleX(44.0f + GetMenuOffsetX()), ScaleY(DEFAULT_SCREEN_HEIGHT - 74.0f), UpperCase(SkyV284PhotoText(textLoader.Get(tabs.at(currentTab).str))));
         }
         else {
             CFont::SetScale(ScaleX(0.8f), ScaleY(1.2f));
-            CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 44.0f + GetMenuOffsetX()), ScaleY(DEFAULT_SCREEN_HEIGHT - 74.0f), UpperCase(textLoader.Get(tabs.at(currentTab).str)));
+            CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 44.0f + GetMenuOffsetX()), ScaleY(DEFAULT_SCREEN_HEIGHT - 74.0f), UpperCase(SkyV284PhotoText(textLoader.Get(tabs.at(currentTab).str))));
         }
 #endif
 #elif GTASA
@@ -3467,10 +4534,20 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
             CFont::SetColor(CRGBA(172, 203, 241, GetAlpha()));
             CFont::SetFontStyle(FONT_GOTHIC);
             // Keep Gothic header proportions stable on ultrawide displays.
-            CFont::SetScale(ScaleY(skyMenuOptions.headerLayout.scaleX),
-                            ScaleY(skyMenuOptions.headerLayout.scaleY));
-            const float headerX = ScaleX(skyMenuOptions.headerLayout.positionX);
-            const float headerY = ScaleY(skyMenuOptions.headerLayout.positionY);
+            CFont::SetScale(ScaleY(skyMenuOptions.headerLayout.scaleX * SkyUILayout::Config().headerScaleX),
+                            ScaleY(skyMenuOptions.headerLayout.scaleY * SkyUILayout::Config().headerScaleY));
+            const float headerX =
+#ifdef GTASA
+                SkyV267X(skyMenuOptions.headerLayout.positionX + SkyUILayout::Config().headerX);
+#else
+                ScaleX(skyMenuOptions.headerLayout.positionX);
+#endif
+            const float headerY =
+#ifdef GTASA
+                SkyV267Y(skyMenuOptions.headerLayout.positionY + SkyUILayout::Config().headerY);
+#else
+                ScaleY(skyMenuOptions.headerLayout.positionY);
+#endif
             // SKYUI_GALLERY_V57_HEADER: only the redefine page gets its own heading.
             // Gallery stays Gallery; Delete Photo remains inside its confirmation.
             const plugin::char_t* headerText =
@@ -3478,15 +4555,15 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                     ? NativeDeletePageText("FEP_QUI")
                     : (_this->m_nCurrentMenuPage == MENUPAGE_REDEFINE_CONTROLS
                         ? "Redefine Controls"
-                        : textLoader.Get(aScreens[_this->m_nCurrentMenuPage].m_ScreenName));
+                        : SkyV284PhotoText(textLoader.Get(aScreens[_this->m_nCurrentMenuPage].m_ScreenName)));
 
             // SKYUI_V25_HEADER_RENDER
             const auto& cfg = skyMenuOptions.headerLayout;
             const float thickness = cfg.outlineThickness;
-            const float spacing = ScaleX(cfg.letterSpacing);
+            const float spacing = ScaleX(cfg.letterSpacing + SkyUILayout::Config().headerLetterSpacing);
 
             auto printHeader = [&](float x, float y) {
-                if (spacing == 0.0f && cfg.wordSpacing == 1.0f) {
+                if (spacing == 0.0f && cfg.wordSpacing * SkyUILayout::Config().headerWordSpacing == 1.0f) {
                     CFont::PrintString(x, y, headerText);
                     return;
                 }
@@ -3498,9 +4575,9 @@ static inline const plugin::char_t* GetHelpPrompt(const std::string& key) {
                     // SKYUI_GOTHIC_WORD_SPACING_V1
                 // Advance explicitly for spaces in Gothic header tracking.
                 if (*p == 0x20) {
-                    x += ScaleY(12.0f * cfg.wordSpacing);
+                    x += ScaleY(12.0f * cfg.wordSpacing * SkyUILayout::Config().headerWordSpacing);
                     if (p[1] != 0)
-                        x += ScaleX(cfg.letterSpacing);
+                        x += ScaleX(cfg.letterSpacing + SkyUILayout::Config().headerLetterSpacing);
                     continue;
                 }
 
@@ -3547,12 +4624,45 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
     ) {
         // SKYUI_CONFIGURABLE_LAYOUT_V1: preserve +2 real px X baseline.
         sprite.Draw(
-            x + 2.0f + ScaleX(layout.spriteOffsetX),
+            x + 2.0f + SkyHelperScaleX(layout.spriteOffsetX),
             y + ScaleY(layout.spriteOffsetY),
             width,
             height,
             CRGBA(255, 255, 255, GetAlpha(255)));
     }
+    // SKYUI_V312_GLOBAL_HELPER_TEXT_GAP
+    // ONE source of truth for the visible gap between a helper button sprite and
+    // its string. Every renderer that draws a button next to text must use these:
+    //   DrawPcHelpPrompt, DrawControllerHelpPrompt,
+    //   DrawCameraSaveConfirm (YES/NO), DrawCameraSaveSuccess (SELECT).
+    // Do not read spriteTextGap anywhere else.
+    // Value = main-menu BACK helper's configured spriteTextGap.
+    static inline float SkyHelperVisibleTextGap() {
+        return SkyHelperScaleX(skyMenuOptions.PromptLayout(false).spriteTextGap);
+    }
+    // For sprites drawn through DrawSkyHelperSprite(), which shifts the sprite by
+    // +2px and layout.spriteOffsetX. The string start carries the same shift, so
+    // the visible gap is identical for every layout (normal, Big Map, ModLoader).
+    static inline float SkyHelperTextStartGap(const SkyMenuOptions::HelperPromptLayout& layout) {
+        return SkyHelperVisibleTextGap() + 2.0f + SkyHelperScaleX(layout.spriteOffsetX);
+    }
+    // SKYUI_V313_HELPER_LABEL_LEAD_PAD
+    // GTA's native helper captions (BACK, SELECT, navigation MOVE ...) keep a leading
+    // space once their ~control~ codes are stripped, so they sit one space further from
+    // the button than SkyUI-owned captions (DELETE, MOVE, SKIP BACK, SCROLL, SAVE CAMERA
+    // PHOTOS ...). Give captions that lack that space the same pad so every helper
+    // matches. Call after the label's font style/scale is set (space is measured there).
+    // If the pattern is still off, tune the number of spaces below.
+    static constexpr float SKY_HELPER_LABEL_LEAD_SPACES = 1.0f;
+    // Used only if the engine reports no width for a lone space (virtual 640x448 units).
+    static constexpr float SKY_HELPER_LABEL_SPACE_FALLBACK = 4.0f;
+    static inline float SkyHelperLabelLeadPad(const char* label) {
+        if (!label || *label == ' ') return 0.0f;
+        float space = CFont::GetStringWidth(" ", true);
+        if (space < 0.5f) space = ScaleX(SKY_HELPER_LABEL_SPACE_FALLBACK);
+        return space * SKY_HELPER_LABEL_LEAD_SPACES;
+    }
+
 #ifdef GTASA
     // SKYUI_DYNAMIC_NAV_HELPER_V1
     // Use vertical-only navigation for entered menu pages.
@@ -3585,8 +4695,12 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
         const std::string& key,
         float anchorX,
         float y,
-        bool orientRight
-    ) {
+        bool orientRight, bool centerGroup = false, float helperScale = 1.0f, float textScaleX = 1.0f, float textScaleY = 1.0f) {
+        // SKYUI_V302_GALLERY_TILE_SAVE_GUARD
+        // Keep photo-save helper on full views; suppress in tile grid.
+        if (key == "FE_HLPW" &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            skyMenuOptions.tileGallery && !galleryFullView) return false;
         // SKYUI_GALLERY_TOP_SAVE_PROMPT_V1
         // Move only FE_HLPW; leave all other helper prompts unchanged.
         if (key == "FE_HLPW" &&
@@ -3688,32 +4802,32 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
             // SKYUI_GALLERY_NAV_V31
             sprites = (!skyMenuOptions.tileGallery || galleryFullView) ? horizontalSprites : moveSprites;
             spriteCount = (!skyMenuOptions.tileGallery || galleryFullView) ? 2 : 4;
-            label = "MOVE";
+            label = SkyV284PhotoText("MOVE");
         }
         else if (key == "SK_GSKB") {
             sprites = cameraSkipBackSprites;
             spriteCount = 1;
-            label = "SKIP BACK";
+            label = SkyV284PhotoText("SKIP BACK");
         }
         else if (key == "SK_GSKF") {
             sprites = cameraSkipForwardSprites;
             spriteCount = 1;
-            label = "SKIP FORWARD";
+            label = SkyV284PhotoText("SKIP FORWARD");
         }
         else if (key == "SK_GSCR") {
             sprites = horizontalSprites;
             spriteCount = 2;
-            label = "SCROLL";
+            label = SkyV284PhotoText("SCROLL");
         }
         else if (key == "SK_GDEL") {
             sprites = galleryDeleteKey;
             spriteCount = 1;
-            label = "DELETE";
+            label = SkyV284PhotoText("DELETE");
         }
         else if (key == "SK_GUD") {
             sprites = verticalMoveSprites;
             spriteCount = 2;
-            label = "MOVE";
+            label = SkyV284PhotoText("MOVE");
         }
         else if (key == "SK_MODL") {
             sprites = modLoaderSprites;
@@ -3773,11 +4887,13 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
         }
 
         const auto& layout =
-            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP
+            (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD)
                 ? skyMenuOptions.bigMapHelperLayout
                 : skyMenuOptions.PromptLayout(key == "SK_MODL");
-        const float iconWidth = ScaleY(SKY_HELPER_SPRITE_SIZE) * layout.spriteScaleX;
-        const float iconHeight = ScaleY(SKY_HELPER_SPRITE_SIZE) * layout.spriteScaleY;
+        const bool mapUiProportional =
+            (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD); // SKYUI_V257_MAP_UI_PROPORTIONS
+        const float iconWidth = SkyV270SizeY(SKY_HELPER_SPRITE_SIZE) * layout.spriteScaleX * helperScale;
+        const float iconHeight = SkyV270SizeY(SKY_HELPER_SPRITE_SIZE) * layout.spriteScaleY * helperScale;
         // SKYUI_MAP_SCROLL_GAPS_V591: only the Map SCROLL helper gets extra spacing.
         // The helper's totalWidth already accounts for both updated gaps.
         const bool mapScrollHelp =
@@ -3798,34 +4914,35 @@ static constexpr float SKY_HELPER_TEXT_GAP = 2.0f; // SKYUI_COMPACT_HELPER_ALIGN
                 sprites == moveSprites
             );
 
-        const float iconGap = ScaleX(layout.spriteGap +
-            ((mapScrollHelp || pcFourDirectionHelp) ? 2.0f : 0.0f));
+        const float iconGap = (mapUiProportional ? ScaleY(layout.spriteGap +
+            ((mapScrollHelp || pcFourDirectionHelp) ? 2.0f : 0.0f)) : SkyHelperScaleX(layout.spriteGap + ((mapScrollHelp || pcFourDirectionHelp) ? 2.0f : 0.0f)));
         // SKYUI_GALLERY_MOVE_TEXT_GAP_V55: visual gap between navigation icons and MOVE.
         const bool galleryMoveHelp =
             FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
             (key == "FE_HLPF" || key == "SK_GUD" ||
              key == "SK_GDEL" ||
              key == "FE_HLPG" || key == "FE_HLPI");
-        const float textGap = (mapScrollHelp ? ScaleX(5.0f) : 0.0f) + ScaleX(layout.spriteTextGap +
-            ((galleryMoveHelp || (key == "FE_HLPW" && FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY)) ? 5.0f : 0.0f));
-
+                // SKYUI_V311_GLOBAL_BACK_REFERENCE_GAP
+        // Same global gap as every other helper (see SkyHelperTextStartGap).
+        float textGap = SkyHelperTextStartGap(layout);
         CFont::SetScaleForCurrentlanguage(
-            ScaleX(layout.textScaleX * skyMenuOptions.helpScale),
-            ScaleY(layout.textScaleY * skyMenuOptions.helpScale));
+            (mapUiProportional ? SkyV270SizeY((layout.textScaleX * skyMenuOptions.helpScale * helperScale * textScaleX)) : SkyHelperScaleX((layout.textScaleX * skyMenuOptions.helpScale * helperScale * textScaleX))),
+            SkyV270SizeY((layout.textScaleY * skyMenuOptions.helpScale * helperScale * textScaleY)));
         const bool galleryTopSaveLabel =
             key == "FE_HLPW" &&
             FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY;
         if (galleryTopSaveLabel) {
             CFont::SetFontStyle(FONT_MENU);
             CFont::SetScaleForCurrentlanguage(
-                ScaleX(galleryTopTextScaleX), ScaleY(galleryTopTextScaleY));
+                ScaleX(galleryTopTextScaleX * helperScale * textScaleX), ScaleY(galleryTopTextScaleY * helperScale * textScaleY));
         }
 
 
         CFont::SetColor(galleryTopSaveLabel
             ? CRGBA(galleryTopTextR, galleryTopTextG, galleryTopTextB, GetAlpha(255))
             : CRGBA(150, 150, 150, GetAlpha(255)));
-const float labelWidth = CFont::GetStringWidth(label, true);
+        textGap += SkyHelperLabelLeadPad(label);
+        const float labelWidth = CFont::GetStringWidth(label, true);
 
         const float iconsWidth =
             (iconWidth * spriteCount) +
@@ -3834,9 +4951,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         const float totalWidth =
             iconsWidth + textGap + labelWidth;
 
-        float drawX = orientRight
-            ? anchorX - totalWidth
-            : anchorX;
+        float drawX = centerGroup ? anchorX - totalWidth * 0.5f : (orientRight ? anchorX - totalWidth : anchorX);
 
         const float iconY = y + ScaleY(1.5f);
 
@@ -3929,8 +5044,12 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         const std::string& key,
         float anchorX,
         float y,
-        bool orientRight
-    ) {
+        bool orientRight, bool centerGroup = false, float helperScale = 1.0f, float textScaleX = 1.0f, float textScaleY = 1.0f) {
+        // SKYUI_V302_GALLERY_TILE_SAVE_GUARD
+        // Keep photo-save helper on full views; suppress in tile grid.
+        if (key == "FE_HLPW" &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
+            skyMenuOptions.tileGallery && !galleryFullView) return false;
         // SKYUI_GALLERY_TOP_SAVE_PROMPT_V1
         // Move only FE_HLPW; leave all other helper prompts unchanged.
         if (key == "FE_HLPW" &&
@@ -4088,30 +5207,31 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         else if (key == "SK_GDEL") {
             if (!skyFrontendTxdAvailable)
                 return false;
-            standaloneHelperSprite = &skyPs3SelectSprite; // x360_back
+            standaloneHelperSprite = (controllerPlayStationButtons && skyPs3SelectAltSprite.m_pTexture)
+                ? &skyPs3SelectAltSprite : &skyPs3SelectSprite; // V288: PS3/Xbox SELECT
             spriteCount = 1;
-            label = "DELETE";
+            label = SkyV284PhotoText("DELETE");
         }
         else if (key == "SK_GUD") {
             helperSprites = verticalMoveSprites;
             spriteCount = 2;
-            label = "MOVE";
+            label = SkyV284PhotoText("MOVE");
         }
         else if (key == "SK_GSKB") {
             helperSprites = cameraSkipBackSprites;
             spriteCount = 1;
-            label = "SKIP BACK";
+            label = SkyV284PhotoText("SKIP BACK");
         }
         else if (key == "SK_GSKF") {
             helperSprites = cameraSkipForwardSprites;
             spriteCount = 1;
-            label = "SKIP FORWARD";
+            label = SkyV284PhotoText("SKIP FORWARD");
         }
         else if (key == "SK_GSCR") {
             static const int32_t galleryScrollSprite[] = { CTRBTN_DLR };
             helperSprites = galleryScrollSprite;
             spriteCount = 1;
-            label = "SCROLL";
+            label = SkyV284PhotoText("SCROLL");
         }
         else if (key == "FE_HLPO") {
             helperSprites = scrollSprites;
@@ -4205,7 +5325,8 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             if (!skyFrontendTxdAvailable)
                 return false;
 
-            standaloneHelperSprite = &skyPs3SelectSprite;
+            standaloneHelperSprite = (controllerPlayStationButtons && skyPs3SelectAltSprite.m_pTexture)
+                ? &skyPs3SelectAltSprite : &skyPs3SelectSprite; // V288: PS3/Xbox SELECT
             spriteCount = 1;
             label = GetGtaHelperText(key);
         }
@@ -4279,39 +5400,42 @@ const float labelWidth = CFont::GetStringWidth(label, true);
         label = skyCleanHelperLabel.c_str();
 
         const auto& promptLayout =
-            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP
+            (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD)
                 ? skyMenuOptions.bigMapHelperLayout
                 : skyMenuOptions.PromptLayout(key == "SK_MODL");
-        const float iconWidth = ScaleY(SKY_HELPER_SPRITE_SIZE) * promptLayout.spriteScaleX;
-        const float iconHeight = ScaleY(SKY_HELPER_SPRITE_SIZE) * promptLayout.spriteScaleY;
+        const bool mapUiProportional =
+            (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD); // SKYUI_V257_MAP_UI_PROPORTIONS
+        const float iconWidth = SkyV270SizeY(SKY_HELPER_SPRITE_SIZE) * promptLayout.spriteScaleX * helperScale;
+        const float iconHeight = SkyV270SizeY(SKY_HELPER_SPRITE_SIZE) * promptLayout.spriteScaleY * helperScale;
         // SKYUI_MAP_SCROLL_GAPS_V591: only the Map SCROLL helper gets extra spacing.
         // The helper's totalWidth already accounts for both updated gaps.
         const bool mapScrollHelp =
             FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
             (key == "FE_HLPO" || key == "FE_HLPF");
-        const float iconGap = ScaleX(promptLayout.spriteGap +
-            (mapScrollHelp ? 2.0f : 0.0f));
+        const float iconGap = (mapUiProportional ? ScaleY(promptLayout.spriteGap +
+            (mapScrollHelp ? 2.0f : 0.0f)) : SkyHelperScaleX(promptLayout.spriteGap + (mapScrollHelp ? 2.0f : 0.0f)));
         // Match the PC MOVE helper gap for both Xbox and PlayStation layouts.
         const bool galleryMoveHelp =
             FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY &&
             (key == "FE_HLPF" || key == "SK_GUD" ||
              key == "SK_GDEL" ||
              key == "FE_HLPG" || key == "FE_HLPI");
-        const float textGap = (mapScrollHelp ? ScaleX(5.0f) : 0.0f) + ScaleX(promptLayout.spriteTextGap +
-            ((galleryMoveHelp || (key == "FE_HLPW" && FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY)) ? 5.0f : 0.0f));
-
+                // SKYUI_V311_GLOBAL_BACK_REFERENCE_GAP
+        // Same global gap as every other helper (see SkyHelperTextStartGap).
+        float textGap = SkyHelperTextStartGap(promptLayout);
         CFont::SetScaleForCurrentlanguage(
-            ScaleX(promptLayout.textScaleX * skyMenuOptions.helpScale),
-            ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
+            (mapUiProportional ? SkyV270SizeY((promptLayout.textScaleX * skyMenuOptions.helpScale * helperScale * textScaleX)) : SkyHelperScaleX((promptLayout.textScaleX * skyMenuOptions.helpScale * helperScale * textScaleX))),
+            SkyV270SizeY((promptLayout.textScaleY * skyMenuOptions.helpScale * helperScale * textScaleY)));
         const bool galleryTopSaveLabel =
             key == "FE_HLPW" &&
             FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_GALLERY;
         if (galleryTopSaveLabel) {
             CFont::SetFontStyle(FONT_MENU);
             CFont::SetScaleForCurrentlanguage(
-                ScaleX(galleryTopTextScaleX), ScaleY(galleryTopTextScaleY));
+                ScaleX(galleryTopTextScaleX * helperScale * textScaleX), ScaleY(galleryTopTextScaleY * helperScale * textScaleY));
         }
 
+        textGap += SkyHelperLabelLeadPad(label);
         const float labelWidth =
             CFont::GetStringWidth(label, true);
 
@@ -4324,10 +5448,7 @@ const float labelWidth = CFont::GetStringWidth(label, true);
             textGap +
             labelWidth;
 
-        float drawX =
-            orientRight
-                ? anchorX - totalWidth
-                : anchorX;
+        float drawX = centerGroup ? anchorX - totalWidth * 0.5f : (orientRight ? anchorX - totalWidth : anchorX);
 
         const float iconY = y + ScaleY(1.5f);
 
@@ -4452,15 +5573,15 @@ static inline void DrawHelpText(CMenuManager* _this) {
         CFont::SetRightJustifyOn();
 #elif GTASA
         CFont::SetDropShadowPosition(1);
-        CFont::SetScale(ScaleX(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
-        CFont::SetScaleForCurrentlanguage(ScaleX(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
+        CFont::SetScale(ScaleY(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
+        CFont::SetScaleForCurrentlanguage(ScaleY(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
 
         CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha(255)));
         CFont::SetColor(CRGBA(150, 150, 150, GetAlpha(255)));
         CFont::SetFontStyle(FONT_MENU);
 
         // PS2 reference: help flanks the centered tabs, rather than sitting below them.
-        float startx = ScaleX(32.0f);
+        float startx = SkyV267X(32.0f);
         float starty = ScaleY(410.0f);
         spacing = skyMenuOptions.helperRowSpacing;
 #endif
@@ -4507,10 +5628,10 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 const int column = mapColumns[i];
 
                 // SKYUI_BIG_MAP_HELPER_CONFIG_V1
-                const float leftX = ScaleX(skyMenuOptions.bigMapLeftX);
-                const float centerX = ScaleX(skyMenuOptions.bigMapMiddleX);
+                const float leftX = SkyV267X(skyMenuOptions.bigMapLeftX);
+                const float centerX = SkyV267X(320.0f);
                 const float rightX =
-                    SCREEN_WIDTH - ScaleX(skyMenuOptions.bigMapRightMargin);
+                    SkyV267Right(skyMenuOptions.bigMapRightMargin);
 
                 orientRight = column == 2;
 
@@ -4527,7 +5648,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
                     column == 1 ? skyMenuOptions.bigMapMiddleOffsetY :
                                   skyMenuOptions.bigMapRightOffsetY;
 
-                x += ScaleX(columnOffsetX);
+                x += column == 1 ? 0.0f : SkyV270SizeX(columnOffsetX);
 
                 y = ScaleY(
                     skyMenuOptions.bigMapStartY +
@@ -4565,9 +5686,15 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 // normal-menu anchors (41.5, right margin 32, row 404).
                 orientRight = i >= 3;
                 x = orientRight
-                    ? SCREEN_WIDTH - ScaleX(skyMenuOptions.helperRightMargin)
-                    : ScaleX(skyMenuOptions.helperLeftX);
-                y = ScaleY(skyMenuOptions.helperStartY + spacing * helpRows[i]);
+                    ? SkyV267Right(skyMenuOptions.helperRightMargin) : SkyV267X(skyMenuOptions.helperLeftX);
+                 // SKYUI_V306D_GLOBAL_ROW_SPACING
+ const float globalRowGap =
+     SkyUILayout::Pages()[SkyUILayout::MainMenuTabs].lineGap;
+
+ y = ScaleY(
+     skyMenuOptions.helperStartY +
+     (spacing + globalRowGap) * helpRows[i]
+ );
                 // SKYUI_MODLOADER_PROMPT_RIGHT_V1
                 // Move icon and label together.
                 // Restrict this adjustment to GAME > MOD CONFIG.
@@ -4576,27 +5703,101 @@ static inline void DrawHelpText(CMenuManager* _this) {
                     it == "SK_MODL") {
 
                     orientRight = true;
-                    x = SCREEN_WIDTH - ScaleX(skyMenuOptions.helperRightMargin);
+                    x = SkyV267Right(skyMenuOptions.helperRightMargin);
                 }
+            }
+            // SKYUI_V296_HELPER_SCALE_LINE_GAP: page-local scale and row spacing.
+            float skyV296HelperScale = 1.0f;
+            float skyV297TextScaleX = 1.0f;
+            float skyV297TextScaleY = 1.0f;
+            // SKYUI_V290_LAYOUT: symmetric outward/inward adjustment around screen center.
+            // Positive spread: left moves left, right moves right; middle stays centered.
+            {
+                int layoutPage = SkyUILayout::IdentifyPage(
+                    _this->m_nCurrentMenuPage == MENUPAGE_MODLOADER,
+                    cameraPreviewActive,
+                    _this->m_nCurrentMenuPage == MENUPAGE_GALLERY,
+                    galleryFullView, galleryFullView2,
+                    galleryDeleteConfirmActive, IsNativeDeletePage(_this));
+                // SKYUI_V295_MAIN_MENU_HELPERS: independent main-tab prompt profile.
+                // Only applies in the tab navigation state, not fullscreen map or
+                // the six dedicated helper profiles. Input behavior is untouched.
+                const bool dedicatedLayout = _this->m_nCurrentMenuPage == MENUPAGE_MODLOADER ||
+                    cameraPreviewActive || _this->m_nCurrentMenuPage == MENUPAGE_GALLERY || IsNativeDeletePage(_this);
+                const bool mainTabLayout = !dedicatedLayout && currentInput == INPUT_TAB;
+                const bool activeLayout = dedicatedLayout || mainTabLayout;
+                if (mainTabLayout) layoutPage = SkyUILayout::MainMenuTabs;
+                const auto& cfg = SkyUILayout::Pages()[layoutPage];
+                // V305: Only positions are shared. Keep the current page's
+                // helper set, scale, text scale, and line gap unchanged.
+                const auto& globalPositions = SkyUILayout::Pages()[SkyUILayout::MainMenuTabs];
+                const bool independentThreeColumns =
+                    (_this->m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD) ||
+                    (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY && galleryFullView2 && currentInput == INPUT_STANDARD);
+                if (activeLayout) {
+                    skyV296HelperScale = cfg.scale;
+                    skyV297TextScaleX = cfg.textScaleX;
+                    skyV297TextScaleY = cfg.textScaleY;
+                    // Preserve existing special Full View 2 row grouping.
+                    const int row = (galleryFullView2 && _this->m_nCurrentMenuPage == MENUPAGE_GALLERY)
+                        ? ((i == 1 || i == 3) ? 1 : 0)
+                        : ((i == 2 || i == 3) ? 2 : ((i == 1 || i == 5) ? 1 : 0));
+                    if (independentThreeColumns) {
+    y += ScaleY(cfg.lineGap * static_cast<float>(row));
+}
+                }
+                bool right = orientRight;
+                bool middle = _this->m_nCurrentMenuPage == MENUPAGE_GALLERY && galleryFullView2 && (i == 2 || i == 3);
+                if (!independentThreeColumns && it != "FE_HLPW") {
+                    const float delta = middle ? 0.0f : (right ? globalPositions.spread : -globalPositions.spread);
+                    x += SkyHelperScaleX(globalPositions.centerX + delta);
+                    y += ScaleY(globalPositions.offsetY);
+                }
+            }
+            // V298: three-column per-page INI controls (render-only).
+            // Existing [HELPER_PROMPT] and built-in Gallery/Map anchors remain authoritative.
+            if (_this->m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD) {
+                const int col = i < 2 ? 0 : (i < 4 ? 1 : 2);
+                const auto& c = SkyUILayout::Config().bigMapColumns[col];
+                x += SkyHelperScaleX(c.x); y += ScaleY(c.y + (i % 2) * c.lineGap);
+                skyV297TextScaleX *= c.textScaleX;
+                skyV297TextScaleY *= c.textScaleY;
+            } else if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY && galleryFullView2 && currentInput == INPUT_STANDARD) {
+                const int col = i < 2 ? 0 : (i < 4 ? 1 : 2);
+                const auto& c = SkyUILayout::Config().fullView2Columns[col];
+                x += ScaleX(c.x); y += ScaleY(c.y + (i % 2) * c.lineGap);
+                skyV297TextScaleX *= c.textScaleX;
+                skyV297TextScaleY *= c.textScaleY;
             }
             // Offset the complete sprite + string group together.
             const auto& promptLayout =
-                _this->m_nCurrentMenuPage == MENUPAGE_MAP
+                (_this->m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD)
                     ? skyMenuOptions.bigMapHelperLayout
                     : skyMenuOptions.PromptLayout(it == "SK_MODL");
+            // V300c: independent main-menu L1 MOD CONFIG layout.
+            // Preserve calibrated [MOD_CONFIG_PROMPT] base positions/scales.
+            if (it == "SK_MODL" && _this->m_nCurrentMenuPage == MENUPAGE_NEW_GAME) {
+                const auto& modConfig = SkyUILayout::Config().mainModConfig;
+                x += SkyHelperScaleX(modConfig.centerX);
+                y += ScaleY(modConfig.offsetY);
+                skyV296HelperScale *= modConfig.scale;
+                skyV297TextScaleX *= modConfig.textScaleX;
+                skyV297TextScaleY *= modConfig.textScaleY;
+            }
             // SKYUI_CONTROLS_HELPER_STAGE1_V1: group offsets, not other menus.
             if (_this->m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS &&
                 currentInput == INPUT_STANDARD) {
                 const bool rightColumn = i >= 3;
-                x += ScaleX(rightColumn ? skyMenuOptions.controlsHelperRightOffsetX
+                x += SkyHelperScaleX(rightColumn ? skyMenuOptions.controlsHelperRightOffsetX
                                         : skyMenuOptions.controlsHelperLeftOffsetX);
                 y += ScaleY(rightColumn ? skyMenuOptions.controlsHelperRightOffsetY
                                         : skyMenuOptions.controlsHelperLeftOffsetY);
                 if (i == 1)
                     y += ScaleY(skyMenuOptions.controlsHelperRowSpacing - skyMenuOptions.helperRowSpacing);
             }
-            x += ScaleX(promptLayout.offsetX);
-            y += ScaleY(promptLayout.offsetY);
+            if (!(_this->m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD && (i == 2 || i == 3))) x += SkyV270SizeX(promptLayout.offsetX);
+            y += SkyV270SizeY(promptLayout.offsetY);
+            // SKYUI_V272: map X is already centered by its shared frame anchors.
             // SKYUI_GALLERY_HELPER_CONFIG_V35: shift sprite and label together.
             if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
                 it == "FE_HLPW") {
@@ -4621,6 +5822,8 @@ static inline void DrawHelpText(CMenuManager* _this) {
                         : (navigationHelper
                             ? ShowControllerNavigationPrompts()
                             : ShowControllerPrompts());
+                const bool skyV273Center = _this->m_nCurrentMenuPage == MENUPAGE_MAP && currentInput == INPUT_STANDARD && (i == 2 || i == 3);
+
 
                 const bool promptDrawn =
                     controllerMode
@@ -4630,14 +5833,16 @@ static inline void DrawHelpText(CMenuManager* _this) {
                                     it,
                                     x,
                                     y,
-                                    orientRight)
+                                    orientRight, skyV273Center, skyV296HelperScale,
+                                    skyV297TextScaleX, skyV297TextScaleY)
                                 : false
                         )
                         : DrawPcHelpPrompt(
                             it,
                             x,
                             y,
-                            orientRight);
+                            orientRight, skyV273Center, skyV296HelperScale,
+                                    skyV297TextScaleX, skyV297TextScaleY);
 
 #ifdef GTASA
                 auto str = GetGtaHelperText(it);
@@ -4654,15 +5859,11 @@ static inline void DrawHelpText(CMenuManager* _this) {
                 if (naturalWidth > columnWidth)
                     CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.78f * skyMenuOptions.helpScale));
 #elif defined(GTASA)
-                CFont::SetScaleForCurrentlanguage(
-                    ScaleX(promptLayout.textScaleX * skyMenuOptions.helpScale),
-                    ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
+                CFont::SetScaleForCurrentlanguage(ScaleY((promptLayout.textScaleX * skyMenuOptions.helpScale * skyV296HelperScale * skyV297TextScaleX)), ScaleY((promptLayout.textScaleY * skyMenuOptions.helpScale * skyV296HelperScale * skyV297TextScaleY)));
                 const float columnWidth = ScaleX(110.0f);
                 const float naturalWidth = CFont::GetStringWidth(str, true);
-                if (naturalWidth > columnWidth)
-                    CFont::SetScaleForCurrentlanguage(
-                        ScaleX(promptLayout.textScaleX * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
-                        ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
+                if (_this->m_nCurrentMenuPage != MENUPAGE_MAP && naturalWidth > columnWidth) CFont::SetScaleForCurrentlanguage(
+                        ScaleY((promptLayout.textScaleX * skyMenuOptions.helpScale * skyV296HelperScale * skyV297TextScaleX)) * columnWidth / naturalWidth, ScaleY((promptLayout.textScaleY * skyMenuOptions.helpScale * skyV296HelperScale * skyV297TextScaleY)));
 #endif
                 float offset = 0.0f;
                 if (orientRight) {
@@ -4680,34 +5881,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
             }
 
 #ifdef GTASA
-            // Display-page SkyUI shortcut: third row of the right help column.
-            if (i == 5 && _this->m_nCurrentMenuPage == MENUPAGE_DISPLAY_SETTINGS) {
-                const char* skyUiHelp = ShowControllerPrompts() ?
-                    "Back/Select: SkyUI options" :
-                    "F7 / click here: SkyUI options";
-
-                // Inherit FONT_MENU, grey colour, shadow and other state from
-                // the GTA SA help renderer above.
-                CFont::SetScaleForCurrentlanguage(
-                    ScaleX(skyMenuOptions.helperLayout.textScaleX * skyMenuOptions.helpScale),
-                    ScaleY(skyMenuOptions.helperLayout.textScaleY * skyMenuOptions.helpScale));
-
-                const float columnWidth = ScaleX(110.0f);
-                const float naturalWidth = CFont::GetStringWidth(skyUiHelp, true);
-
-                if (naturalWidth > columnWidth) {
-                    CFont::SetScaleForCurrentlanguage(
-                        ScaleX(skyMenuOptions.helperLayout.textScaleX * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
-                        ScaleY(skyMenuOptions.helperLayout.textScaleY * skyMenuOptions.helpScale));
-                }
-
-                const float helpX = SCREEN_WIDTH - ScaleX(skyMenuOptions.helperRightMargin) +
-                                    ScaleX(skyMenuOptions.helperLayout.offsetX);
-                const float helpY = starty + ScaleY(spacing * 2.0f + skyMenuOptions.helperLayout.offsetY);
-                const float helpWidth = CFont::GetStringWidth(skyUiHelp, true);
-
-                CFont::PrintString(helpX - helpWidth, helpY, skyUiHelp);
-            }
+            // SKYUI_V274_F7_ONLY: F7 is the only settings-panel shortcut.
 #endif
 
             y += ScaleY(spacing);
@@ -4849,11 +6023,12 @@ static inline void DrawHelpText(CMenuManager* _this) {
 
         CRGBA col = { 255, 255, 255, (uint8_t)GetAlpha(255) };
 
-#ifdef GTASA
+        #ifdef GTASA
         float x = ScaleXKeepCentered(320.0f);
-        float y = ScaleY(254.0f);
+        // V276: Reserve room above the diagram for the fourth settings row.
+        float y = ScaleY(292.0f);
         float halfw = ScaleX(104.0f);
-        float halfh = ScaleY(112.0f);
+        float halfh = ScaleY(100.0f);
 #else
         float x = ScaleXKeepCentered(288.0f + GetMenuOffsetX());
         float y = ScaleY(188.0f);
@@ -4869,7 +6044,13 @@ static inline void DrawHelpText(CMenuManager* _this) {
         frontendSprites.Draw("fe_controller", CRect(x - halfw, y - halfh, x + halfw, y + halfh), col);
         frontendSprites.Draw(sprite, CRect(x - halfw, y - halfh, x + halfw, y + halfh), col);
 #else
-        frontendSprites.Draw("CONTROLLER_PS2", CRect(x - halfw, y - halfh, x + halfw, y + halfh), col);
+        // V278: Artwork follows Controller Pad choice immediately.
+        CSprite2d& diagram = controllerPlayStationButtons
+            ? skyPs3ControllerSprite : skyXboxControllerSprite;
+        if (skyFrontendTxdAvailable && diagram.m_pTexture)
+            diagram.Draw(CRect(x - halfw, y - halfh, x + halfw, y + halfh), col);
+        else
+            frontendSprites.Draw("CONTROLLER_PS2", CRect(x - halfw, y - halfh, x + halfw, y + halfh), col);
 #endif
         static bool switched = false;
         if (currentInput == INPUT_STANDARD && CTimer::m_snTimeInMillisecondsPauseMode & 1024) {
@@ -5565,6 +6746,9 @@ static inline void DrawHelpText(CMenuManager* _this) {
     }
 
     static inline bool IsTabAvailable(CMenuManager* _this, int32_t tab) {
+#ifdef GTASA
+        if (skyOgTab && tab == TAB_GRA) return false;
+#endif
         if (tab < 0 || static_cast<size_t>(tab) >= tabs.size()) return false;
 #if defined(GTA3) && defined(GTA3_MENU_MAP) && !defined(LC01)
         if (menuMap) {
@@ -5625,7 +6809,7 @@ static inline void DrawHelpText(CMenuManager* _this) {
         return glyphs[c];
     }
 
-    static inline float GetSkyTabTrackedWidth(const plugin::char_t* str) {
+    static inline float GetSkyTabTrackedWidth(const plugin::char_t* str, float letterSpacing = 0.0f) {
         if (!str || !*str)
             return 0.0f;
 
@@ -5643,22 +6827,76 @@ static inline void DrawHelpText(CMenuManager* _this) {
         }
 
         if (glyphCount > 1)
-            width -= ScaleX(SKY_TAB_TRACKING * skyMenuOptions.tabScale) *
+            width += ScaleX(letterSpacing - SKY_TAB_TRACKING * skyMenuOptions.tabScale) *
                      static_cast<float>(glyphCount - 1);
 
         return width;
     }
 
+    // SKYUI_TAB_LAYOUT
+    static inline void SkyLoadTabLayout() {
+        if (skyMenuOptions.path.empty()) return;
+        const char* ini = skyMenuOptions.path.c_str();
+        auto rd = [&](const std::string& key, float def, float lo, float hi) -> float {
+            char buf[64] = {};
+            GetPrivateProfileStringA("TAB_LAYOUT", key.c_str(), "", buf, sizeof(buf), ini);
+            if (!buf[0]) return def;
+            const float v = static_cast<float>(std::atof(buf));
+            return (std::min)(hi, (std::max)(lo, v));
+        };
+        auto load = [&](SkyTabCfg& c, const std::string& prefix) {
+            c.scaleX = rd(prefix + "scale_x", 1.0f, 0.1f, 5.0f);
+            c.scaleY = rd(prefix + "scale_y", 1.0f, 0.1f, 5.0f);
+            c.offX = rd(prefix + "offset_x", 0.0f, -640.0f, 640.0f);
+            c.offY = rd(prefix + "offset_y", 0.0f, -448.0f, 448.0f);
+            c.spacing = rd(prefix + "letter_spacing", 0.0f, -10.0f, 20.0f);
+        };
+        load(skyTabAll, "");
+        skyTabRowGapExtra = rd("row_gap", 0.0f, -100.0f, 100.0f);
+        static const char* names[9] = { "game", "brief", "map", "stats", "controller", "audio", "gallery", "display", "graphics" };
+        for (int i = 0; i < 9; ++i) load(skyTabEach[i], std::string(names[i]) + "_");
+    }
+
+    // Effective settings of one tab: the all-tabs values combined with that tab's own.
+    static inline SkyTabCfg SkyTabCfgFor(int32_t i) {
+        SkyTabCfg c = skyTabAll;
+        if (i >= 0 && i < 9) {
+            const SkyTabCfg& e = skyTabEach[i];
+            c.scaleX *= e.scaleX; c.scaleY *= e.scaleY;
+            c.offX += e.offX; c.offY += e.offY; c.spacing += e.spacing;
+        }
+        return c;
+    }
+
+    // Width of a tab label with its own scale and letter spacing (restores the shared tab font scale).
+    static inline float SkyTabWidthFor(int32_t i, const plugin::char_t* str) {
+        const SkyTabCfg c = SkyTabCfgFor(i);
+        const float bx = SkyV270SizeY(0.57f * skyMenuOptions.tabScale * SkyUILayout::TabScale() * SkyUILayout::NativeTabTextX());
+        const float by = SkyV270SizeY(1.0f * skyMenuOptions.tabScale * SkyUILayout::TabScale() * SkyUILayout::NativeTabTextY());
+        const bool scaled = (c.scaleX != 1.0f || c.scaleY != 1.0f);
+        if (scaled) {
+            CFont::SetScale(bx * c.scaleX, by * c.scaleY);
+            CFont::SetScaleForCurrentlanguage(bx * c.scaleX, by * c.scaleY);
+        }
+        const float w = GetSkyTabTrackedWidth(str, SkyUILayout::TabLetterSpacing() + c.spacing);
+        if (scaled) {
+            CFont::SetScale(bx, by);
+            CFont::SetScaleForCurrentlanguage(bx, by);
+        }
+        return w;
+    }
+
     static inline void PrintSkyTabTracked(
         float x,
         float y,
-        const plugin::char_t* str
+        const plugin::char_t* str,
+        float letterSpacing = 0.0f
     ) {
         if (!str)
             return;
 
         const float tracking =
-            ScaleX(SKY_TAB_TRACKING * skyMenuOptions.tabScale);
+            ScaleX(SKY_TAB_TRACKING * skyMenuOptions.tabScale - letterSpacing);
 
         for (const unsigned char* p =
                  reinterpret_cast<const unsigned char*>(str);
@@ -5811,15 +7049,6 @@ static inline void DrawHelpText(CMenuManager* _this) {
             if (skySaveTab && i >= 0 && i < NUM_TABS) {
                 saveTabHitboxes[i] = rect;
                 saveTabHitboxesValid[i] = true;
-                // SKYUI_SAVE_V8_DRAW_PROBE: confirms visible tabs are in this ASI.
-                if (i == TAB_SAV) {
-                    static DWORD lastDrawTrace = 0;
-                    const DWORD now = GetTickCount();
-                    if (static_cast<DWORD>(now - lastDrawTrace) >= 1000) {
-                        TraceSaveTabInput("tab-render", i, _this);
-                        lastDrawTrace = now;
-                    }
-                }
             }
             uint8_t hover = CheckHover(_this, rect);
 #else
@@ -5906,7 +7135,9 @@ static inline void DrawHelpText(CMenuManager* _this) {
 CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
             #ifdef GTASA
             // SKYUI_MENU_TAB_HOVER_SCALE_V1
-            const bool selectedTab = (currentTab == i);
+            const bool selectedTab = (currentTab == i) ||
+                (skyOgTab && i == TAB_DIS &&
+                 _this->m_nCurrentMenuPage == MENUPAGE_DISPLAY_ADVANCED);
             const bool browsingTabs = (currentInput == INPUT_TAB);
 
             const bool tabMouseHover = hover != 0;
@@ -5948,10 +7179,8 @@ CFont::SetColor(c);
                 (skyMenuOptions.menuTabHoverScaleY - 1.0f) *
                 tabHoverProgress;
 
-            const float baseScaleX =
-                ScaleX(0.57f * skyMenuOptions.tabScale);
-            const float baseScaleY =
-                ScaleY(1.0f * skyMenuOptions.tabScale);
+            const float baseScaleX = SkyV270SizeY(0.57f * skyMenuOptions.tabScale * SkyUILayout::TabScale() * SkyUILayout::NativeTabTextX() * SkyTabCfgFor(i).scaleX); // SKYUI_V297 SKYUI_TAB_LAYOUT
+            const float baseScaleY = SkyV270SizeY(1.0f * skyMenuOptions.tabScale * SkyUILayout::TabScale() * SkyUILayout::NativeTabTextY() * SkyTabCfgFor(i).scaleY);
 
             CFont::SetScale(
                 baseScaleX * scaleFactorX,
@@ -5965,8 +7194,7 @@ CFont::SetColor(c);
             const float animatedX =
                 x - strWidth * (scaleFactorX - 1.0f) * 0.5f;
 
-            CFont::PrintString(
-                animatedX, y, str);
+            PrintSkyTabTracked(animatedX, y, str, SkyUILayout::TabLetterSpacing() + SkyTabCfgFor(i).spacing);
 
             // Restore normal font size for subsequent drawing.
             CFont::SetScale(baseScaleX, baseScaleY);
@@ -6155,14 +7383,17 @@ CFont::SetColor(c);
         CFont::SetDropShadowPosition(0);
         CFont::SetOrientation(ALIGN_LEFT);
         CFont::SetFontStyle(FONT_PRICEDOWN);
-        CFont::SetScale(
-    ScaleX(0.57f * skyMenuOptions.tabScale),
-    ScaleY(1.0f * skyMenuOptions.tabScale)
-);
-CFont::SetScaleForCurrentlanguage(
-    ScaleX(0.57f * skyMenuOptions.tabScale),
-    ScaleY(1.0f * skyMenuOptions.tabScale)
-);
+
+                // SKYUI_V268_UNIFIED_SCALE_PHASE1
+        // Same aspect-preserving font proportions on ALL SA menu tabs.
+        const float skyTabFontX = SkyV270SizeY(0.57f * skyMenuOptions.tabScale * SkyUILayout::TabScale() * SkyUILayout::NativeTabTextX());
+
+        const float skyTabFontY =
+            SkyV270SizeY(1.0f * skyMenuOptions.tabScale * SkyUILayout::TabScale() * SkyUILayout::NativeTabTextY());
+
+        CFont::SetScale(skyTabFontX, skyTabFontY);
+        CFont::SetScaleForCurrentlanguage(
+            skyTabFontX, skyTabFontY);
 #endif
 
 #ifdef GTASA
@@ -6176,7 +7407,9 @@ CFont::SetScaleForCurrentlanguage(
         // Initial frontend: 5 tabs = 3 + 2.
         // Loaded game:      9 tabs = 5 + 4.
         const int32_t saFirstRowCount =
-            (saVisibleTabCount <= 5) ? 3 : 5;
+            skyOgTab
+                ? (saVisibleTabCount <= 4 ? saVisibleTabCount : 4)
+                : ((saVisibleTabCount <= 5) ? 3 : 5); // SKYUI_V253_OG_PAUSE_ROWS
 
         auto GetSaRowWidth = [&](int32_t firstVisible, int32_t wantedCount) {
             float width = 0.0f;
@@ -6189,12 +7422,12 @@ CFont::SetScaleForCurrentlanguage(
 
                 if (visibleIndex >= firstVisible && added < wantedCount) {
                     const plugin::char_t* str =
-                        textLoader.Get(tabs.at(i).str);
+                        SkyV284PhotoText(textLoader.Get(tabs.at(i).str));
 
                     if (added > 0)
-                        width += ScaleX(TABS_SPACING);
+                        width += SkyV270SizeY(TABS_SPACING); // SKYUI_V268_UNIFORM_TAB_SPACING
 
-                    width += GetSkyTabTrackedWidth(str);
+                    width += SkyTabWidthFor(static_cast<int32_t>(i), str);
                     ++added;
                 }
 
@@ -6221,8 +7454,9 @@ CFont::SetScaleForCurrentlanguage(
         float totalWidth = saFirstRowWidth;
         float startX = (SCREEN_WIDTH - totalWidth) / 2.0f;
         float currentX = startX;
-        float spacing = ScaleX(TABS_SPACING);
-        float y = ScaleY(410.0f);
+        float spacing = SkyV270SizeY(TABS_SPACING + SkyUILayout::TabGap()); // SKYUI_V290
+        float y = ScaleY((skyOgTab && _this->m_bGameNotLoaded) ? 421.0f : 410.0f); // SKYUI_V255_INITIAL_TAB_Y
+        y += ScaleY(SkyUILayout::TabY());
 
 #elif defined(GTAVC)
         float widestRow = GetTotalTabsWidth(_this, 0);
@@ -6280,7 +7514,7 @@ CFont::SetScaleForCurrentlanguage(
                 totalWidth = saSecondRowWidth;
                 startX = (SCREEN_WIDTH - totalWidth) / 2.0f;
                 currentX = startX;
-                y = ScaleY(432.0f);
+                y = ScaleY(432.0f + SkyUILayout::TabY() + SkyUILayout::TabRowGap() + skyTabRowGapExtra);
             }
 #else
             if (count == 4) { // second row
@@ -6293,10 +7527,10 @@ CFont::SetScaleForCurrentlanguage(
 
 #ifdef GTASA
             const plugin::char_t* str =
-                textLoader.Get(tabs.at(i).str);
+                SkyV284PhotoText(textLoader.Get(tabs.at(i).str));
 #else
             const plugin::char_t* str =
-                textLoader.Get(tabs.at(i).str);
+                SkyV284PhotoText(textLoader.Get(tabs.at(i).str));
 #endif
 #if defined(GTA3) && !defined(LC01)
             CFont::SetScale(ScaleX(0.28f * skyMenuOptions.tabScale), ScaleY(0.54f * skyMenuOptions.tabScale));
@@ -6306,11 +7540,15 @@ CFont::SetScaleForCurrentlanguage(
                 CFont::SetScale(ScaleX(0.28f * skyMenuOptions.tabScale) * availableWidth / naturalWidth, ScaleY(0.54f * skyMenuOptions.tabScale));
 #endif
 #ifdef GTASA
-            const float strWidth = GetSkyTabTrackedWidth(str);
+            const float strWidth = SkyTabWidthFor(static_cast<int32_t>(i), str);
 #else
             const float strWidth = CFont::GetStringWidth(str, false);
 #endif
+#ifdef GTASA
+            DrawOneTab(_this, i, currentX + ScaleX(SkyUILayout::TabX() + SkyTabCfgFor(i).offX), y + ScaleY(SkyTabCfgFor(i).offY), str);
+#else
             DrawOneTab(_this, i, currentX, y, str);
+#endif
 #if !defined(GTA3) || defined(LC01)
             currentX += strWidth + spacing;
 #endif
@@ -6623,30 +7861,15 @@ CFont::SetScaleForCurrentlanguage(
 
         // Graphics is exposed as its own SkyUI tab rather than through
         // the old ADVANCED row on Display.
-        strcpy(aScreens[MENUPAGE_DISPLAY_ADVANCED].m_ScreenName, "SK_GRA");
+        strcpy(aScreens[MENUPAGE_DISPLAY_ADVANCED].m_ScreenName,
+            skyOgTab ? "FEH_DIS" : "SK_GRA");
+        if (skyOgTab) {
+            aScreens[MENUPAGE_DISPLAY_ADVANCED].m_nPreviousPage = MENUPAGE_DISPLAY_SETTINGS;
+        }
         aScreens[MENUPAGE_DISPLAY_ADVANCED].m_nParentEntry = 0;
 
-        // Insert ASPECT RATIO after CUTSCENE BORDERS while preserving
-        // the native Advanced Graphics options that follow it.
-        for (int32_t i = 6; i >= 3; --i) {
-            memcpy(
-                &aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[i + 1],
-                &aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[i],
-                sizeof(CMenuScreen::CMenuEntry)
-            );
-        }
-
-        strcpy(
-            aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_EntryName,
-            "SK_ASPR"
-        );
-        aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_nAction =
-            MENUACTION_SKYUI_ASPECT;
-        aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_nTargetMenu =
-            MENUPAGE_NONE;
-        aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_nX = 0;
-        aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_nY = 0;
-        aScreens[MENUPAGE_DISPLAY_ADVANCED].m_aEntries[3].m_nAlign = 1;
+        // SKYUI_V267_ASPECT_MENU_REMOVED
+        // Keep the native Advanced Graphics entry order.
 
         strcpy(aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_EntryName, "SKLANG");
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_nAction = MENUACTION_CHANGELANG;
@@ -6656,13 +7879,22 @@ CFont::SetScaleForCurrentlanguage(
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_nY = 0;
         aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[6].m_nAlign = 1;
 
-        // Hide the old ADVANCED link. The native advanced page itself is
-        // preserved and is reached through TAB_GRA.
-        aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_EntryName[0] = '\0';
-        aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nAction = MENUACTION_NOTHING;
-        aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nTargetMenu = MENUPAGE_NONE;
-        aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nX = 0;
-        aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nY = 0;
+        // SKYUI_V250_OG_TAB: use the existing native Advanced Settings page.
+        if (skyOgTab) {
+            strcpy(aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_EntryName, "FEH_SEC"); // SKYUI_V251_OG_TAB_POLISH
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nAction = MENUACTION_CHANGEMENU;
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nTargetMenu = MENUPAGE_DISPLAY_ADVANCED;
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nX = 320;
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nY = 350;
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nAlign = 0;
+            // SKYUI_V286_OG_ADVANCED_CENTER: centered only for OG_Tab=1.
+        } else {
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_EntryName[0] = '\0';
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nAction = MENUACTION_NOTHING;
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nTargetMenu = MENUPAGE_NONE;
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nX = 0;
+            aScreens[MENUPAGE_DISPLAY_SETTINGS].m_aEntries[7].m_nY = 0;
+        }
         // Load Game uses the normal SkyUI BACK helper.
         // Disable the redundant native CANCEL menu entry.
         aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_EntryName[0] = '\0';
@@ -6673,7 +7905,12 @@ CFont::SetScaleForCurrentlanguage(
         aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nX = 0;
         aScreens[MENUPAGE_CHOOSE_LOAD_SLOT].m_aEntries[9].m_nY = 0;
 
-        strcpy(aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_EntryName, "FESZ_CA");
+        // SKYUI_V306C_HIDE_DELETE_CANCEL
+        // BACK remains handled by SkyUI; do not remove the eight save slots.
+        aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_EntryName[0] = '\0';
+        aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nAction = MENUACTION_NOTHING;
+        aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nTargetMenu = MENUPAGE_NONE;
+        aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nSaveSlot = 0;
         aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nAlign = 0;
         aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nX = 0;
         aScreens[MENUPAGE_CHOOSE_DELETE_SLOT].m_aEntries[9].m_nY = 0;
@@ -6836,6 +8073,32 @@ CFont::SetScaleForCurrentlanguage(
             aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[i].m_nX = 40;
             aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[i].m_nY = 90 + i * 24;
         }
+#ifdef GTASA
+        // V276: New fourth row, beneath Vibration.
+        auto& controllerTypeEntry = aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[3];
+        strcpy(controllerTypeEntry.m_EntryName, "FEC_RED");
+        controllerTypeEntry.m_nAction = MENUACTION_SKYUI_CONTROLLER_TYPE;
+        controllerTypeEntry.m_nTargetMenu = MENUPAGE_NONE;
+        controllerTypeEntry.m_nSaveSlot = 11;
+        controllerTypeEntry.pad = 0;
+        controllerTypeEntry.m_nX = 40;
+        controllerTypeEntry.m_nY = 162;
+        controllerTypeEntry.m_nAlign = 1;
+
+        // V278: Display Controller Pad first, followed by native settings.
+        // Moving complete menu entries preserves their actions and hitboxes.
+        const auto skyControllerPadEntry = aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[3];
+        for (int i = 3; i > 0; --i)
+            aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[i] =
+                aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[i - 1];
+        aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[0] = skyControllerPadEntry;
+        for (int i = 0; i < 4; ++i) {
+            auto& entry = aScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[i];
+            entry.m_nX = 40;
+            entry.m_nY = 90 + i * 24;
+            entry.m_nAlign = 1;
+        }
+#endif
 #endif
 
 #endif
@@ -6899,6 +8162,10 @@ CFont::SetScaleForCurrentlanguage(
                 CTxdStore::SetCurrentTxd(skyFrontendTxdSlot);
 
                 skyPs3SelectSprite.SetTexture("x360_back");
+                skyPs3SelectAltSprite.SetTexture("ps3_select");
+                // Names must match the internal TXD texture names.
+                skyPs3ControllerSprite.SetTexture("ps3_controller");
+                skyXboxControllerSprite.SetTexture("x360_controller");
 
                 CTxdStore::PopCurrentTxd();
                 skyFrontendTxdAvailable = true;
@@ -7103,6 +8370,9 @@ CFont::SetScaleForCurrentlanguage(
     }
 
     static inline void Clear(CMenuManager* _this, bool run = false) {
+#ifdef GTASA
+        startResumeArmed = false;
+#endif
         menuSettings.active = false; settingsNavigation.Reset();
         if (saveMenuActive)
             currentInput = INPUT_STANDARD;
@@ -7113,6 +8383,8 @@ CFont::SetScaleForCurrentlanguage(
         if (!_this->m_bGameNotLoaded && !saveMenuActive)
             currentTab = TAB_MAP;
 #elif GTASA
+        // SKYUI_V219_RESTORE_MAP_TAB_ON_PAUSE_ENTRY
+        // Native/GInput owns opening; SkyUI chooses the initial tab.
         if (!_this->m_bGameNotLoaded && !saveMenuActive)
             currentTab = TAB_MAP;
 #endif
@@ -7130,7 +8402,7 @@ CFont::SetScaleForCurrentlanguage(
         else
             ChangeState(STATE_NONE);
 
-        if (_this->m_nCurrentMenuPage != GetTargetPage())
+        if (run && _this->m_nCurrentMenuPage != GetTargetPage())
             SwitchMenuPage(_this, GetTargetPage(), true);
 
 #ifdef GTASA
@@ -7194,7 +8466,7 @@ CFont::SetScaleForCurrentlanguage(
         std::error_code ec;
         const auto path = galleryPhotos[currentGalleryPhoto].path;
         const bool removed = std::filesystem::remove(path, ec);
-        galleryStatus = ec ? "Could not delete photograph" : removed ? "Photograph deleted" : "Photograph no longer exists";
+        galleryStatus = ec ? SkyV284PhotoText("Could not delete photograph") : removed ? SkyV284PhotoText("Photograph deleted") : SkyV284PhotoText("Photograph no longer exists");
         scanGalleryPhotos = true;
         galleryDeleteTimer = CTimer::m_snTimeInMillisecondsPauseMode + 500;
         return !ec && removed;
@@ -7235,13 +8507,16 @@ CFont::SetScaleForCurrentlanguage(
     }
 
     static inline void ProcessGallery(CMenuManager* _this) {
+        // SKYUI_GALLERY_AUDIO_V213: play one sound per accepted UI action.
+        const auto gallerySound = [](int eventId) {
+            AudioEngine.ReportFrontendAudioEvent(eventId, 0.0f, 1.0f);
+        };
         // SKYUI_CAMERA_SAVE_CONFIRM_V19_INPUT
         if (cameraPreviewActive) {
             // SKYUI_CAMERA_SAVE_SUCCESS_V20_INPUT
             if (cameraPreviewSaveSuccessActive) {
                 galleryConsumeNativeInputFrame = true;
                 if (GetEnter()) {
-                    CameraPreviewTrace("V20_OK_PRESSED");
                     cameraPreviewSaveSuccessActive = false;
                     cameraSaveConfirmPath.clear();
                     EscTab(_this, false); // Existing V1.8 close-to-game logic
@@ -7264,7 +8539,6 @@ CFont::SetScaleForCurrentlanguage(
                         GalleryDirectory(), ec);
 
                 if (ec) {
-                    CameraPreviewTrace("V19_INVALID_GALLERY_PATH");
                     galleryStatus = "Could not verify Gallery path";
                     return;
                 }
@@ -7279,8 +8553,7 @@ CFont::SetScaleForCurrentlanguage(
                     cameraSaveConfirmPath.empty() ||
                     target.parent_path() != root ||
                     target.extension() != ".jpg") {
-                    CameraPreviewTrace("V19_DISCARD_REJECTED");
-                    galleryStatus = "Could not verify captured photograph";
+                    galleryStatus = SkyV284PhotoText("Could not verify captured photograph");
                     return;
                 }
 
@@ -7289,15 +8562,14 @@ CFont::SetScaleForCurrentlanguage(
                     std::filesystem::remove(target, ec);
 
                 if (ec || !removed) {
-                    CameraPreviewTrace("V19_DISCARD_FAILED");
                     galleryStatus = "Could not discard photograph";
                     return;
                 }
 
-                CameraPreviewTrace("V19_PHOTO_DISCARDED");
+                gallerySound(FE_SOUND_BACK); // SKYUI_V237_SAVE_PROMPT_ACTION_SOUNDS
             }
             else {
-                CameraPreviewTrace("V19_PHOTO_SAVED");
+                gallerySound(FE_SOUND_ENTER); // SKYUI_V237_SAVE_PROMPT_ACTION_SOUNDS
                 // SKYUI_CAMERA_SAVE_SUCCESS_V20_FLOW
                 cameraPreviewSaveSuccessActive = true;
                 // Native page only when ModLoader's shared page registry is valid.
@@ -7308,9 +8580,6 @@ CFont::SetScaleForCurrentlanguage(
                     _this->SwitchToNewScreen(skyNativeCameraSuccessPageId);
                     _this->m_nCurrentMenuEntry = skyNativeDeleteYesRow;
                     _this->m_nHoverOption = skyNativeDeleteYesRow;
-                    CameraPreviewTrace("V202_NATIVE_PAGE_OPENED");
-                } else {
-                    CameraPreviewTrace("V202_NATIVE_UNAVAILABLE_FALLBACK");
                 }
                 ClearInput();
                 return; // Keep frontend alive until OK
@@ -7405,12 +8674,14 @@ CFont::SetScaleForCurrentlanguage(
                 currentInput = INPUT_STANDARD;
                 _this->m_bStandardInput = true;
                 skyNativeDeleteScope = 0;
+                gallerySound(FE_SOUND_ENTER);
                 _this->SwitchToNewScreen(skyNativeDeleteChoicePageId);
                 _this->m_nCurrentMenuEntry = skyNativeDeleteNoRow;
                 _this->m_nHoverOption = skyNativeDeleteNoRow;
                 ClearInput();
                 return;
             }
+            gallerySound(FE_SOUND_ENTER);
             galleryDeleteConfirmActive = true;
             galleryDeleteChoiceYes = false;
             galleryDeleteTargetPath = galleryPhotos[currentGalleryPhoto].path;
@@ -7419,24 +8690,29 @@ CFont::SetScaleForCurrentlanguage(
             return;
         }
 
-        // SKYUI_GALLERY_FULLVIEW2_V206_NAVIGATION
+        // SKYUI_V233_BUMPERS_ONLY
+// SKYUI_GALLERY_FULLVIEW2_V206_NAVIGATION
         if (galleryFullView2 && !cameraPreviewActive) {
+            const int oldPhoto = currentGalleryPhoto;
             if (numGalleryPhotos > 1) {
                 const bool skipBack =
                     (pad->NewKeyState.pgup && !pad->OldKeyState.pgup) ||
-                    (pad->NewState.LeftShoulder1 && !pad->OldState.LeftShoulder1);
+                    ((pad->NewState.LeftShoulder1 && !pad->OldState.LeftShoulder1) );
                 const bool skipForward =
                     (pad->NewKeyState.pgdn && !pad->OldKeyState.pgdn) ||
-                    (pad->NewState.RightShoulder1 && !pad->OldState.RightShoulder1);
+                    ((pad->NewState.RightShoulder1 && !pad->OldState.RightShoulder1) );
+                // SKYUI_GALLERY_SKIP_ENDPOINTS_V216: jump to boundary, never wrap.
                 if (skipBack)
-                    currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - (6 % numGalleryPhotos)) % numGalleryPhotos;
+                    currentGalleryPhoto = 0;
                 else if (skipForward)
-                    currentGalleryPhoto = (currentGalleryPhoto + 6) % numGalleryPhotos;
+                    currentGalleryPhoto = numGalleryPhotos - 1;
                 else if (GetLeft())
                     currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - 1) % numGalleryPhotos;
                 else if (GetRight())
                     currentGalleryPhoto = (currentGalleryPhoto + 1) % numGalleryPhotos;
             }
+            if (currentGalleryPhoto != oldPhoto)
+                gallerySound(FE_SOUND_SWITCH);
             return;
         }
 
@@ -7445,25 +8721,20 @@ CFont::SetScaleForCurrentlanguage(
             galleryFullView = true;
 
             if (numGalleryPhotos > 1) {
+                // SKYUI_GALLERY_SKIP_ENDPOINTS_V216: handle both control sets.
                 const bool skipBack =
-                    (pad->NewKeyState.pgup &&
-                     !pad->OldKeyState.pgup) ||
-                    (pad->NewState.LeftShoulder1 &&
-                     !pad->OldState.LeftShoulder1);
+                    (pad->NewKeyState.pgup && !pad->OldKeyState.pgup) ||
+                    (pad->NewState.LeftShoulder1 && !pad->OldState.LeftShoulder1) ;
 
                 const bool skipForward =
-                    (pad->NewKeyState.pgdn &&
-                     !pad->OldKeyState.pgdn) ||
-                    (pad->NewState.RightShoulder1 &&
-                     !pad->OldState.RightShoulder1);
+                    (pad->NewKeyState.pgdn && !pad->OldKeyState.pgdn) ||
+                    (pad->NewState.RightShoulder1 && !pad->OldState.RightShoulder1) ;
 
                 if (skipBack) {
-                    currentGalleryPhoto =
-                        (currentGalleryPhoto + numGalleryPhotos - (6 % numGalleryPhotos)) % numGalleryPhotos;
+                    currentGalleryPhoto = 0;
                 }
                 else if (skipForward) {
-                    currentGalleryPhoto =
-                        (currentGalleryPhoto + 6) % numGalleryPhotos;
+                    currentGalleryPhoto = numGalleryPhotos - 1;
                 }
                 else if (GetLeft()) {
                     currentGalleryPhoto =
@@ -7478,16 +8749,29 @@ CFont::SetScaleForCurrentlanguage(
             return;
         }
 
-        // Preserve the original single-image mode for tileGallery=0.
+        // SKYUI_GALLERY_NO_GRID_FULLVIEW2_V214
+        // Without tiles, the single-photo browser IS Full View 1.
+        // Do not clear galleryFullView every frame: SELECT must be able
+        // to advance to Full View 2, whose helpers/input run above.
         if (!skyMenuOptions.tileGallery) {
-            galleryFullView = false;
+            galleryFullView = true;
+            const int oldPhoto = currentGalleryPhoto;
             if (GetLeft())
                 currentGalleryPhoto = (currentGalleryPhoto + numGalleryPhotos - 1) % numGalleryPhotos;
             else if (GetRight())
                 currentGalleryPhoto = (currentGalleryPhoto + 1) % numGalleryPhotos;
+            if (GetEnter()) {
+                gallerySound(FE_SOUND_ENTER);
+                galleryFullView2 = true;
+                ClearInput();
+                return;
+            }
+            if (currentGalleryPhoto != oldPhoto)
+                gallerySound(FE_SOUND_SWITCH);
             return;
         }
 
+        const int oldGalleryPhoto = currentGalleryPhoto;
         if (!galleryFullView) {
             const int pageStart = (currentGalleryPhoto / 6) * 6;
             const int pageEnd = std::min(pageStart + 6, numGalleryPhotos);
@@ -7511,6 +8795,7 @@ CFont::SetScaleForCurrentlanguage(
                     currentGalleryPhoto = std::min(pageStart + 6 + column, numGalleryPhotos - 1);
             }
             if (GetEnter()) {
+                gallerySound(FE_SOUND_ENTER);
                 galleryFullView = true;
                 galleryFullView2 = false; // V207: first SELECT opens Full View 1 only
                 ClearInput();
@@ -7524,10 +8809,13 @@ CFont::SetScaleForCurrentlanguage(
             // SKYUI_GALLERY_FULLVIEW2_V207_ENTER
             // Second SELECT opens Full View 2, without replacing Full View 1.
             if (GetEnter()) {
+                gallerySound(FE_SOUND_ENTER);
                 galleryFullView2 = true;
                 ClearInput();
             }
         }
+        if (currentGalleryPhoto != oldGalleryPhoto)
+            gallerySound(FE_SOUND_SWITCH);
     }
     static inline CRect ScaleImage(float imageWidth, float imageHeight, float targetWidth, float targetHeight, float x, float y) {
         const float scale = std::min(targetWidth / std::max(imageWidth, 1.0f), targetHeight / std::max(imageHeight, 1.0f));
@@ -7578,7 +8866,7 @@ CFont::SetScaleForCurrentlanguage(
             photo.texture = CreateRwTexture(img->width, img->height, img->pixels);
         }
         if (img) img->Release();
-        if (!photo.texture) galleryStatus = "This photograph could not be loaded";
+        if (!photo.texture) galleryStatus = SkyV284PhotoText("This photograph could not be loaded");
     }
 
     // SKYUI_GALLERY_DELETE_CONFIRM_V1
@@ -7633,7 +8921,7 @@ CFont::SetScaleForCurrentlanguage(
             ScaleX(0.54f), ScaleY(0.92f));
         CFont::SetColor(inactiveColor);
         CFont::PrintString(cx, questionY,
-            "Are you sure you want to delete this photo?");
+            SkyV284PhotoText("Are you sure you want to delete this photo?"));
 
         CFont::SetFontStyle(FONT_MENU);
         CFont::SetScaleForCurrentlanguage(
@@ -7679,21 +8967,22 @@ CFont::SetScaleForCurrentlanguage(
         const float noY = actionY + ScaleY(savePhotoNoY);
 
         // Move both action groups outward, preserving symmetry.
-        const float yesX = cx - ScaleX(265.0f) + ScaleX(savePhotoYesX);
-        const float noX  = cx + ScaleX(225.0f) + ScaleX(savePhotoNoX);
+        const float yesX = cx - ScaleX(265.0f + savePhotoHelperSpreadX) + ScaleX(savePhotoYesX);
+        const float noX  = cx + ScaleX(225.0f + savePhotoHelperSpreadX) + ScaleX(savePhotoNoX);
+
 
         // Match the shared SkyUI helper renderer used by native confirmation pages.
         const auto& helperLayout = skyMenuOptions.PromptLayout(false);
         const float spriteW = ScaleY(SKY_HELPER_SPRITE_SIZE) * helperLayout.spriteScaleX;
         const float spriteH = ScaleY(SKY_HELPER_SPRITE_SIZE) * helperLayout.spriteScaleY;
-        const float textOffset = spriteW + ScaleX(helperLayout.spriteTextGap);
+        const float textOffset = spriteW + SkyHelperVisibleTextGap();
         // Match the vertical sprite baseline used by native SkyUI helpers.
         const float yesSpriteY = yesY + ScaleY(1.5f);
         const float noSpriteY = noY + ScaleY(1.5f);
 
         const CRGBA white(255, 255, 255, 255);
         const CRGBA questionColor(255, 255, 255, GetAlpha(255));
-        const CRGBA actionColor(74, 90, 107, GetAlpha(255));
+        const CRGBA actionColor(150, 150, 150, GetAlpha(255)); // SKYUI_V235_SAVE_PHOTO_HELPER_GREY
 
         // Question: preserve the existing Delete-style font.
         CFont::SetProportional(true);
@@ -7712,7 +9001,7 @@ CFont::SetScaleForCurrentlanguage(
         CFont::PrintString(
             questionX,
             questionY,
-            "Do you wish to save this photograph?");
+            SkyV284PhotoText("Do you wish to save this photograph?"));
 
         // Action labels: same Y position as question.
         CFont::SetOrientation(ALIGN_LEFT);
@@ -7765,12 +9054,12 @@ CFont::SetScaleForCurrentlanguage(
         CFont::PrintString(
             yesX + textOffset,
             yesY,
-            "YES");
+            SkyV284PhotoText("YES"));
 
         CFont::PrintString(
             noX + textOffset,
             noY,
-            "NO");
+            SkyV284PhotoText("NO"));
     }
     // SKYUI_CAMERA_SAVE_SUCCESS_V20_RENDER
     // SKYUI_CAMERA_SAVE_SUCCESS_V201_RENDER: use real Gallery/Delete typography.
@@ -7794,14 +9083,14 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetFontStyle(FONT_GOTHIC);
         CFont::SetScaleForCurrentlanguage(ScaleX(0.78f), ScaleY(1.38f));
         CFont::SetColor(activeColor);
-        CFont::PrintString(ScaleX(38.0f), ScaleY(42.0f), "Gallery");
+        CFont::PrintString(ScaleX(38.0f), ScaleY(42.0f), SkyV284PhotoText("Gallery"));
 
         // Exactly the Delete Photo question's font, scale, outline and color.
         CFont::SetFontStyle(FONT_SUBTITLES);
         CFont::SetScaleForCurrentlanguage(ScaleX(0.54f), ScaleY(0.92f));
         CFont::SetColor(inactiveColor);
         CFont::PrintString(ScaleX(38.0f), ScaleY(106.0f),
-                           "Save Successful. Select OK to continue.");
+                           SkyV284PhotoText("Save Successful. Select OK to continue."));
 
         // Native selection arrow, not an A button sprite.
         const float rowY = ScaleY(284.0f);
@@ -7809,7 +9098,7 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetFontStyle(FONT_MENU);
         CFont::SetScaleForCurrentlanguage(ScaleX(0.55f), ScaleY(1.05f));
         CFont::SetColor(activeColor);
-        CFont::PrintString(cx, rowY, "OK");
+        CFont::PrintString(cx, rowY, SkyV284PhotoText("OK"));
         auto& arrow = FrontEndMenuManager.FrontEndSprites[MENUSPRITE_ARROW];
         if (FrontEndMenuManager.m_bTexturesLoaded && arrow.m_pTexture) {
             const float arrowX = cx - ScaleX(53.0f);
@@ -7834,7 +9123,7 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetFontStyle(FONT_MENU);
         CFont::SetScaleForCurrentlanguage(ScaleX(0.55f), ScaleY(1.0f));
         CFont::SetColor(activeColor);
-        CFont::PrintString(helperX + ScaleX(28.0f), helperY, "SELECT");
+        CFont::PrintString(helperX + size + SkyHelperVisibleTextGap(), helperY, SkyV284PhotoText("SELECT"));
     }
     static inline void DrawGallery(CMenuManager* _this) {
         SkyRenderStateGuard renderState;
@@ -7863,7 +9152,6 @@ CFont::SetScaleForCurrentlanguage(
                 galleryFullView = true;
                 cameraPreviewActive = true;
                 cameraSaveConfirmPath = galleryPhotos[found].path;
-                CameraPreviewTrace("PREVIEW_ACTIVATED");
                 cameraPreviewPending = false;
                 cameraPreviewPendingPath.clear();
             }
@@ -7875,7 +9163,9 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetColor(CRGBA(225, 225, 225, 255));
         // SKYUI_GALLERY_V58_STATUS_RENDER
         // Photo event/status at user-adjustable top-row position.
-        if (!galleryStatus.empty()) {
+        // V293: Full View 2 shows the photograph, not the top status line.
+        if (galleryShowStatus && !galleryStatus.empty() &&
+            !(galleryFullView && galleryFullView2 && !cameraPreviewActive)) {
             std::string statusLine;
             statusLine.reserve(galleryStatus.size() + 22);
             bool previousSpace = false;
@@ -8049,8 +9339,8 @@ CFont::SetScaleForCurrentlanguage(
 
              // SKYUI_GALLERY_FLUID_VIEW_V1
             // Dynamically fit both image and border within the viewer.
-            const float photoCenterX = SCREEN_WIDTH * 0.5f;
-            const float photoCenterY = ScaleY(252.0f);
+            const float photoCenterX = SCREEN_WIDTH * 0.5f + (galleryFullView2 ? ScaleX(SkyUILayout::FrameX()) : 0.0f);
+            const float photoCenterY = ScaleY(252.0f + (galleryFullView2 ? SkyUILayout::FrameY() : 0.0f));
 
             if (currentGalleryPhoto < 0 || currentGalleryPhoto >= numGalleryPhotos)
                 return;
@@ -8093,8 +9383,9 @@ CFont::SetScaleForCurrentlanguage(
                 maxHeight / imageHeight
             );
 
-            const float frameWidth = imageWidth * scale;
-            const float frameHeight = imageHeight * scale;
+            const float frameScale = galleryFullView2 ? SkyUILayout::FrameScale() : 1.0f;
+            const float frameWidth = imageWidth * scale * frameScale;
+            const float frameHeight = imageHeight * scale * frameScale;
 
             const float w = frameWidth * 0.5f;
             const float h = frameHeight * 0.5f;
@@ -8117,11 +9408,17 @@ CFont::SetScaleForCurrentlanguage(
                     std::min(w, h) * 0.25f
                 );
 
+                // V292: independent photograph scale. The image remains centered.
+                // Scale=1 fits the frame; values above 1 intentionally crop outside
+                // the frame unless further clipping is implemented.
+                const float imageScale = galleryFullView2 ? SkyUILayout::ImageScale() : 1.0f;
+                const float innerW = std::max(1.0f, frameWidth - inset * 2.0f) * imageScale;
+                const float innerH = std::max(1.0f, frameHeight - inset * 2.0f) * imageScale;
                 CRect rect(
-                    frameRect.left + inset,
-                    frameRect.top + inset,
-                    frameRect.right - inset,
-                    frameRect.bottom - inset
+                    photoCenterX - innerW * 0.5f,
+                    photoCenterY - innerH * 0.5f,
+                    photoCenterX + innerW * 0.5f,
+                    photoCenterY + innerH * 0.5f
                 );
 
                 RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(t));
@@ -8638,7 +9935,15 @@ CFont::SetScaleForCurrentlanguage(
             prefsConfigSetup, skyMenuOptions.path.c_str())), 0, PAD_IV_CONTROLS_MODE);
         prefsVibration = GetPrivateProfileIntA("CONTROLLER", "PrefsVibration", prefsVibration,
             skyMenuOptions.path.c_str()) != 0;
+#ifdef GTASA
+        controllerPlayStationButtons = GetPrivateProfileIntA(
+            "CONTROLLER", "ControllerType", controllerPlayStationButtons ? 1 : 0,
+            skyMenuOptions.path.c_str()) == 1;
+#endif
 
+        // SKYUI_V250_OG_TAB: restart the game after changing this setting.
+        skyOgTab = GetPrivateProfileIntA("Menu", "OG_Tab", 0,
+            skyMenuOptions.path.c_str()) == 1;
         saveOrLoadCallbacks.Invoke(true);
     }
 
@@ -8650,6 +9955,10 @@ CFont::SetScaleForCurrentlanguage(
         const auto setup = std::to_string(prefsConfigSetup);
         WritePrivateProfileStringA("CONTROLLER", "PrefsConfigSetup", setup.c_str(), skyMenuOptions.path.c_str());
         WritePrivateProfileStringA("CONTROLLER", "PrefsVibration", prefsVibration ? "1" : "0", skyMenuOptions.path.c_str());
+#ifdef GTASA
+        WritePrivateProfileStringA("CONTROLLER", "ControllerType",
+            controllerPlayStationButtons ? "1" : "0", skyMenuOptions.path.c_str());
+#endif
 
         saveOrLoadCallbacks.Invoke(false);
     }
@@ -8696,22 +10005,22 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetDropColor(CRGBA(0, 0, 0, GetAlpha()));
         CFont::SetColor(CRGBA(HUD_COLOUR_BLUEWHITE, GetAlpha()));
         CFont::SetFontStyle(FONT_GOTHIC);
-        CFont::SetScale(ScaleY(skyMenuOptions.modloaderHeaderLayout.scaleX),
-                        ScaleY(skyMenuOptions.modloaderHeaderLayout.scaleY));
+        CFont::SetScale(SkyV270SizeY(skyMenuOptions.modloaderHeaderLayout.scaleX * SkyUILayout::Config().headerScaleX),
+                        SkyV270SizeY(skyMenuOptions.modloaderHeaderLayout.scaleY * SkyUILayout::Config().headerScaleY));
 
         // SKYUI_MODLOADER_HEADER_OUTLINE_V1
         // Match the normal SkyUI header outline and letter spacing.
         const auto& cfg = skyMenuOptions.modloaderHeaderLayout;
 
-        const float headerX = ScaleX(cfg.positionX);
-        const float headerY = ScaleY(cfg.positionY);
+        const float headerX = SkyV267X(cfg.positionX + SkyUILayout::Config().headerX);
+        const float headerY = SkyV267Y(cfg.positionY + SkyUILayout::Config().headerY);
         const float thickness = cfg.outlineThickness;
-        const float headerLetterSpacing = ScaleX(cfg.letterSpacing);
+        const float headerLetterSpacing = ScaleX(cfg.letterSpacing + SkyUILayout::Config().headerLetterSpacing);
 
         const plugin::char_t* headerText = textLoader.Get("SK_MODC");
 
         auto printModLoaderHeader = [&](float x, float y) {
-            if (headerLetterSpacing == 0.0f && cfg.wordSpacing == 1.0f) {
+            if (headerLetterSpacing == 0.0f && cfg.wordSpacing * SkyUILayout::Config().headerWordSpacing == 1.0f) {
                 CFont::PrintString(x, y, headerText);
                 return;
             }
@@ -8723,9 +10032,9 @@ CFont::SetScaleForCurrentlanguage(
                 // SKYUI_GOTHIC_WORD_SPACING_V1
                 // Advance explicitly for spaces in Gothic header tracking.
                 if (*p == 0x20) {
-                    x += ScaleY(12.0f * cfg.wordSpacing);
+                    x += ScaleY(12.0f * cfg.wordSpacing * SkyUILayout::Config().headerWordSpacing);
                     if (p[1] != 0)
-                        x += ScaleX(cfg.letterSpacing);
+                        x += ScaleX(cfg.letterSpacing + SkyUILayout::Config().headerLetterSpacing);
                     continue;
                 }
 
@@ -8755,16 +10064,19 @@ CFont::SetScaleForCurrentlanguage(
 
         CFont::SetColor(CRGBA(172, 203, 241, GetAlpha()));
         printModLoaderHeader(headerX, headerY);
-
-        // ModLoader root mirrors the five initial frontend tabs.
-        // Layout: GAME / CONTROLS / AUDIO, then DISPLAY / GRAPHICS.
-        const int32_t modLoaderTabs[] = {
-            TAB_SAV,
-            TAB_CON,
-            TAB_AUD,
-            TAB_DIS,
-            TAB_GRA
-        };
+        // SKYUI_V260: keep initial frontend unchanged; mirror real tabs when loaded.
+        modLoaderVisibleTabCount = 0;
+        if (menu->m_bGameNotLoaded) {
+            const int32_t initialTabs[] = {TAB_SAV, TAB_CON, TAB_AUD, TAB_DIS, TAB_GRA};
+            const int32_t initialCount = skyOgTab ? 4 : 5;
+            for (int32_t n = 0; n < initialCount; ++n)
+                modLoaderVisibleTabIds[modLoaderVisibleTabCount++] = initialTabs[n];
+        } else {
+            for (uint32_t tab = 0; tab < tabs.size() && modLoaderVisibleTabCount < 9; ++tab) {
+                if (IsTabAvailable(menu, tab))
+                    modLoaderVisibleTabIds[modLoaderVisibleTabCount++] = static_cast<int32_t>(tab);
+            }
+        }
 
         CFont::SetProportional(true);
         CFont::SetBackground(false, false);
@@ -8778,11 +10090,11 @@ CFont::SetScaleForCurrentlanguage(
         CFont::SetDropShadowPosition(0);
         CFont::SetFontStyle(FONT_PRICEDOWN);
         CFont::SetScale(
-            ScaleX(0.57f * skyMenuOptions.tabScale),
-            ScaleY(1.0f * skyMenuOptions.tabScale)
+            SkyV270SizeY(0.57f * skyMenuOptions.tabScale * SkyUILayout::ModLoaderTabTextX()),
+            SkyV270SizeY(1.0f * skyMenuOptions.tabScale * SkyUILayout::ModLoaderTabTextY())
         );
 
-        float spacing = ScaleX(TABS_SPACING);
+        float spacing = SkyV270SizeY(TABS_SPACING + SkyUILayout::ModTabGap());
 
         auto GetModLoaderTabText =
             [&](int32_t tab) -> const plugin::char_t* {
@@ -8799,16 +10111,18 @@ CFont::SetScaleForCurrentlanguage(
 
                     width += GetSkyTabTrackedWidth(
                         GetModLoaderTabText(
-                            modLoaderTabs[first + i]
-                        )
+                            modLoaderVisibleTabIds[first + i]
+                        ), SkyUILayout::ModTabLetterSpacing()
                     );
                 }
 
                 return width;
             };
 
-        const int32_t firstRowCount = 3;
-        const int32_t secondRowCount = 2;
+        const int32_t firstRowCount = menu->m_bGameNotLoaded
+            ? (skyOgTab ? 4 : 3)
+            : (skyOgTab ? 4 : 5);
+        const int32_t secondRowCount = modLoaderVisibleTabCount - firstRowCount;
 
         const float firstRowWidth =
             GetModLoaderRowWidth(0, firstRowCount);
@@ -8820,27 +10134,27 @@ CFont::SetScaleForCurrentlanguage(
             );
 
         float x =
-            (SCREEN_WIDTH - firstRowWidth) / 2.0f;
+            (SCREEN_WIDTH - firstRowWidth) / 2.0f + ScaleX(SkyUILayout::ModTabX());
 
-        float y = ScaleY(410.0f);
+        float y = ScaleY(((skyOgTab && menu->m_bGameNotLoaded) ? 421.0f : 410.0f) + SkyUILayout::ModTabY());
 
-        for (int32_t index = 0; index < 5; ++index) {
+        for (int32_t index = 0; index < modLoaderVisibleTabCount; ++index) {
             if (index == firstRowCount) {
                 x =
                     (SCREEN_WIDTH - secondRowWidth) /
-                    2.0f;
+                    2.0f + ScaleX(SkyUILayout::ModTabX());
 
-                y = ScaleY(432.0f);
+                y = ScaleY(432.0f + SkyUILayout::ModTabY() + SkyUILayout::ModTabRowGap());
             }
 
             const int32_t tab =
-                modLoaderTabs[index];
+                modLoaderVisibleTabIds[index];
 
             const plugin::char_t* str =
                 GetModLoaderTabText(tab);
 
             const float width =
-                GetSkyTabTrackedWidth(str);
+                GetSkyTabTrackedWidth(str, SkyUILayout::ModTabLetterSpacing());
 
             CRGBA colour(
                 215, 146, 24, GetAlpha()
@@ -8848,9 +10162,9 @@ CFont::SetScaleForCurrentlanguage(
 
             CRect rect;
             rect.left   = x;
-            rect.top    = y + ScaleY(-3.0f);
+            rect.top = y + SkyV270SizeY(-3.0f);
             rect.right  = x + width;
-            rect.bottom = rect.top + ScaleY(22.0f);
+            rect.bottom = rect.top + SkyV270SizeY(22.0f);
 
 
             modLoaderTabHitboxes[index] = rect;
@@ -8904,9 +10218,9 @@ CFont::SetScaleForCurrentlanguage(
                 tabHoverProgress;
 
             const float baseScaleX =
-                ScaleX(0.57f * skyMenuOptions.tabScale);
+                SkyV270SizeY(0.57f * skyMenuOptions.tabScale * SkyUILayout::ModLoaderTabTextX());
             const float baseScaleY =
-                ScaleY(1.0f * skyMenuOptions.tabScale);
+                SkyV270SizeY(1.0f * skyMenuOptions.tabScale * SkyUILayout::ModLoaderTabTextY());
 
             CFont::SetScale(
                 baseScaleX * scaleFactorX,
@@ -8915,7 +10229,7 @@ CFont::SetScaleForCurrentlanguage(
             const float animatedX =
                 x - width * (scaleFactorX - 1.0f) * 0.5f;
 
-            PrintSkyTabTracked(animatedX, y, str);
+            PrintSkyTabTracked(animatedX, y, str, SkyUILayout::ModTabLetterSpacing());
 
             CFont::SetScale(baseScaleX, baseScaleY);
 
@@ -8925,52 +10239,18 @@ CFont::SetScaleForCurrentlanguage(
 
         // ModLoader page 44 bypasses the normal KnownMenu helper lifecycle.
         ClearHelpText();
+        // The one authoritative ModLoader helper set is drawn in this page chrome.
+        SetHelpText(0, "FEDS_SE");
+        SetHelpText(1, "FEDS_BA");
         SetHelpText(4, "FE_HLPG");
         DrawHelpText(menu);
 
-        const float modLoaderHelpX = ScaleX(skyMenuOptions.helperLeftX + skyMenuOptions.helperLayout.offsetX);
-        const float modLoaderHelpY = ScaleY(skyMenuOptions.helperStartY + skyMenuOptions.helperLayout.offsetY);
-
-        const auto drawModLoaderLeftHelp =
-            [&](const std::string& key, float y) {
-
-                const bool controllerMode =
-                    ShowControllerPrompts();
-
-                const bool promptDrawn =
-                    controllerMode
-                        ? (
-                            ShouldDrawControllerHelpPrompt(key, true)
-                                ? DrawControllerHelpPrompt(
-                                    key,
-                                    modLoaderHelpX,
-                                    y,
-                                    false)
-                                : false
-                        )
-                        : DrawPcHelpPrompt(
-                            key,
-                            modLoaderHelpX,
-                            y,
-                            false);
-
-                if (!promptDrawn && controllerMode) {
-                    const plugin::char_t* str =
-                        GetGtaHelperText(key);
-
-                    CFont::PrintString(
-                        modLoaderHelpX,
-                        y,
-                        str);
-                }
-            };
-        drawModLoaderLeftHelp(
-            "FEDS_SE",
-            modLoaderHelpY);
-
-        drawModLoaderLeftHelp(
-            "FE_HLPE",
-            modLoaderHelpY + ScaleY(skyMenuOptions.helperRowSpacing));
+        // SKYUI_V300A_MODLOADER_HELPERS: Select / Back are a separate ModLoader group.
+        // The GAME tab MOD CONFIG prompt continues using MOD_CONFIG_PROMPT.
+        const auto& modLoaderHelperLayout = SkyUILayout::Pages()[SkyUILayout::ModLoader];
+        // SKYUI_V300B_SINGLE_MODLOADER_HELPER
+        // Select/Back are rendered by the normal frontend path.
+        // Retain the sole MOVE prompt drawn by DrawHelpText above.
     }
     static void __fastcall DrawSaFrontend(CMenuManager* menu, void*) {
         saCursorDraws.clear();
@@ -9008,35 +10288,24 @@ CFont::SetScaleForCurrentlanguage(
         }
 
         // Preserve ModLoader's native GXT keys and runtime text.
-        // SKYUI_MAP_AREA_NAME_NATIVE_DRAW_OFFSET
-        // Temporary map-only position adjustment.
+        // SKYUI_V300D_MAP_AREA_LIVE: retain original Y, update our own pointer.
+        // Offset is 1080p virtual pixels, with negative values moving upward.
         static float skyAreaDrawY = 0.0f;
-
-        const bool mapAreaPage =
-            menu && menu->m_nCurrentMenuPage == MENUPAGE_MAP;
-
-        const uint32_t mapAreaOriginalRef = mapAreaPage
-            ? *reinterpret_cast<const uint32_t*>(0x575F4A)
-            : 0u;
-
-        const bool mapAreaCanAdjust =
-            mapAreaPage && SCREEN_HEIGHT > 0.0f &&
-            (mapAreaOriginalRef == 0x865350 ||
-             mapAreaOriginalRef == 0x858FCC);
-
-        if (mapAreaCanAdjust) {
-            const float originalY =
-                *reinterpret_cast<const float*>(
-                    static_cast<uintptr_t>(mapAreaOriginalRef));
-
-            constexpr float skyAreaReferenceHeight = 1080.0f;
-            // Preserve the approved 1080p offset proportionally.
-            skyAreaDrawY = originalY + (20.0f / skyAreaReferenceHeight);
-
-            plugin::patch::SetInt(
-                0x575F4A,
-                static_cast<int32_t>(
-                    reinterpret_cast<uintptr_t>(&skyAreaDrawY)));
+        static float skyAreaBaseY = 0.0f;
+        static bool skyAreaBaseKnown = false;
+        const bool mapAreaPage = menu && menu->m_nCurrentMenuPage == MENUPAGE_MAP;
+        if (mapAreaPage && SCREEN_HEIGHT > 0.0f) {
+            const uint32_t currentRef = *reinterpret_cast<const uint32_t*>(0x575F4A);
+            const uint32_t ourRef = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&skyAreaDrawY));
+            if (currentRef == 0x865350 || currentRef == 0x858FCC) {
+                skyAreaBaseY = *reinterpret_cast<const float*>(static_cast<uintptr_t>(currentRef));
+                skyAreaBaseKnown = true;
+            }
+            if (skyAreaBaseKnown && (currentRef == 0x865350 || currentRef == 0x858FCC || currentRef == ourRef)) {
+                skyAreaDrawY = skyAreaBaseY + SkyUILayout::Config().mapAreaOffsetY / 1080.0f;
+                if (currentRef != ourRef)
+                    plugin::patch::SetInt(0x575F4A, static_cast<int32_t>(ourRef));
+            }
         }
 
         // SKYUI_MAP_LEGEND_FIX_TOGGLE_V1
@@ -9215,7 +10484,15 @@ for (int i = 0; i < 5; ++i) {
             menu->m_nMouseTempPosX = 0;
             menu->m_nMouseTempPosY = 0;
         }
+#ifdef GTASA
+        SkyUpdateMapZoom(menu); // SKYUI_MAP_ZOOM_OWN_INPUT (before drag, so drag is not mistaken for a game shift)
+        SkyClampNativeZoom(menu); // SKYUI_MAP_ZOOM_NATIVE_LIMIT
+#endif
+        SkyUpdateMapDrag(menu); // SKYUI_V317_MAP_DRAG
         plugin::CallMethod<0x57B750, CMenuManager*>(menu);
+#ifdef GTASA
+        SkyRecordMapBase(menu); // SKYUI_MAP_ZOOM_TO_CURSOR
+#endif
         if (shieldNativeDraw) {
             menu->m_nMousePosX = realDrawX;
             menu->m_nMousePosY = realDrawY;
@@ -9253,24 +10530,15 @@ for (int i = 0; i < 5; ++i) {
             }
         }
 
-        if (mapAreaCanAdjust) {
-            const uint32_t ourRef =
-                static_cast<uint32_t>(
-                    reinterpret_cast<uintptr_t>(&skyAreaDrawY));
-
-            if (*reinterpret_cast<const uint32_t*>(0x575F4A) == ourRef) {
-                plugin::patch::SetInt(
-                    0x575F4A,
-                    static_cast<int32_t>(mapAreaOriginalRef));
-            }
-        }
         deferSaCursor = false;
         SkyRenderStateGuard renderState;
 
-                // SKYUI_CUSTOM_OVERVIEW_BORDER_V2_DRAW
+                // SKYUI_V263_MAP_BORDER_OPENING_GUARD
+        // SKYUI_CUSTOM_OVERVIEW_BORDER_V2_DRAW
         // Apply only to the pause-menu MAP preview.
         // Never draw this border on the expanded map.
         if (menu &&
+            menuState == STATE_IDLE &&
             menu->m_nCurrentMenuPage == MENUPAGE_MAP &&
             currentInput != INPUT_STANDARD &&
             skyMenuOptions.mapBorderEnabled &&
@@ -9340,32 +10608,35 @@ for (int i = 0; i < 5; ++i) {
         saCursorDraws.clear();
     }
 
-    // SKYUI_NATIVE_QUIT_PRINT_TRACE_V5910
-    // Temporary, read-only observation of the four verified native
-    // DrawStandardMenu -> CFont::PrintString call sites. Does not affect text.
-    static void __cdecl SkyV5910NativePrintTrace(float x, float y, const plugin::char_t* str) {
-        if (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_EXIT && str) {
-            static unsigned int recorded = 0;
-            if (recorded < 160) {
-                // ASCII-safe projection for diagnostic purposes only.
-                char display[160] = {};
-                unsigned int i = 0;
-                for (; i < 159 && str[i]; ++i) {
-                    const unsigned int ch = static_cast<unsigned int>(str[i]);
-                    display[i] = ch >= 32 && ch < 127 ? static_cast<char>(ch) : '?';
+    // Native menu text hook for the four verified DrawStandardMenu -> CFont::PrintString call sites.
+    static void __cdecl SkyNativePrintHook(float x, float y, const plugin::char_t* str) {
+        // SKYUI_V283_CONTROLLER_PAD_NATIVE_PRINT
+        // Only replace GTA's native FEC_RED text while on Controller Setup.
+        // Existing native CFont state (selected/highlight/scale) is preserved.
+        if (str &&
+            FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PS2) {
+            auto* screens = *reinterpret_cast<CMenuScreen**>(0x576B38);
+            if (screens &&
+                screens[MENUPAGE_CONTROLLER_PS2].m_aEntries[0].m_nAction ==
+                    MENUACTION_SKYUI_CONTROLLER_TYPE) {
+                const plugin::char_t* originalLabel = TheText.Get("FEC_RED");
+                if (originalLabel && std::strcmp(str, originalLabel) == 0) {
+                    static const plugin::char_t* const translations[5] = {
+                        "CONTROLLER PAD",         // English
+                        "MANETTE",                // French
+                        "CONTROLLER PAD",         // German
+                        "PANNELLO DI CONTROLLO",  // Italian
+                        "PANEL CONTROLADOR"       // Spanish
+                    };
+                    int lang = FrontEndMenuManager.m_nPrefsLanguage;
+                    if (lang < 0 || lang >= 5) lang = 0;
+                    str = translations[lang];
                 }
-                display[i] = 0;
-                FILE* f = std::fopen("SkyUI_V5910_NativePrintCalls.log", "a");
-                if (f) {
-                    std::fprintf(f, "page=35 x=%.5f y=%.5f text=%s\n", x, y, display);
-                    std::fclose(f);
-                }
-                ++recorded;
             }
         }
         CFont::PrintString(x, y, str);
     }
-    static void SkyV5910InstallNativePrintTrace() {
+    static void SkyInstallNativePrintHook() {
         // Only replace each call if GTA SA 1.0 US still has its original bytes.
         // Otherwise leave that site alone (other ASIs may hook it).
         static const uintptr_t sites[] = {0x579698, 0x579878, 0x57A1FA, 0x57A405};
@@ -9377,7 +10648,7 @@ for (int i = 0; i < 5; ++i) {
         };
         for (int i = 0; i < 4; ++i) {
             if (std::memcmp(reinterpret_cast<const void*>(sites[i]), callBytes[i], 5) == 0)
-                plugin::patch::RedirectCall(sites[i], SkyV5910NativePrintTrace);
+                plugin::patch::RedirectCall(sites[i], SkyNativePrintHook);
         }
     }
     static void InstallSaFrontend() {
@@ -9387,7 +10658,7 @@ for (int i = 0; i < 5; ++i) {
             return;
         }
         plugin::patch::RedirectJump(0x57C324, DrawSaFrontend);
-        SkyV5910InstallNativePrintTrace();
+        SkyInstallNativePrintHook();
         saFrontendInstalled = true;
         InstallSaCursor();
     }
@@ -9402,12 +10673,14 @@ for (int i = 0; i < 5; ++i) {
         skyMenuOptions.Load(PLUGIN_PATH(iniName.c_str()));
         ReloadGalleryDeleteCursorSettings();
         ReloadGalleryTopRowSettings();
-        ReloadGalleryPositionSettings();
 #ifdef GTASA
-        TraceSaveTabInput("asi-startup", -1, nullptr);
+        SkyLoadTabLayout(); // SKYUI_TAB_LAYOUT
 #endif
+        ReloadGalleryPositionSettings();
         if (!skyMenuOptions.enabled) return;
 #ifdef GTASA
+        InstallMapZoomRange(); // SKYUI_V322_MAP_ZOOM_RANGE
+        SkyInstallZoomWatch(); // SKYUI_MAP_ZOOM_WATCH
 #endif
 
 #ifdef GTA3
@@ -9719,6 +10992,7 @@ for (int i = 0; i < 5; ++i) {
 #elif GTASA
         // Native photo save call: IDB 0x70539D -> JPegCompressScreenToFile 0x5D0820.
         // If another mod owns it, leave that mod's capture pipeline untouched.
+
         if (*reinterpret_cast<const uint8_t*>(0x70539D) == 0xE8 &&
             0x7053A2 + *reinterpret_cast<const int32_t*>(0x70539E) == 0x5D0820) {
             auto savePhoto = [](RwCamera* camera, const char* name) {
@@ -9748,26 +11022,11 @@ for (int i = 0; i < 5; ++i) {
                     ec.clear();
                     const auto size = std::filesystem::file_size(candidate, ec);
 
-                    const std::string details =
-                        std::string("CHECK path=") + candidate.string() +
-                        " error=" + ec.message() +
-                        " size=" + std::to_string(ec ? 0 : size);
-
-                    CameraPreviewTrace(details.c_str());
-
                     if (!ec && size > 0) {
                         saved = true;
                         resolvedPath = candidate;
                     }
                 };
-
-                CameraPreviewTrace(
-                    (std::string("PHOTO_NAME=") +
-                     requestedPath.string()).c_str());
-
-                CameraPreviewTrace(
-                    (std::string("GALLERY_DIR=") +
-                     directory.string()).c_str());
 
                 checkPhoto(requestedPath);
 
@@ -9775,20 +11034,77 @@ for (int i = 0; i < 5; ++i) {
                     checkPhoto(directory / requestedPath.filename());
                 }
 
-                CameraPreviewTrace(
-                    saved ? "PHOTO_SAVED" : "PHOTO_SAVE_FAILED");
                 galleryStatus = saved
-                    ? "Photograph saved"
-                    : "Could not save photograph";
+                    ? SkyV284PhotoText("Photograph saved")
+                    : SkyV284PhotoText("Could not save photograph");
 
                 scanGalleryPhotos = true;
 
                 // Queue the successfully written photograph.
                 // Frontend transition happens later, outside this callback.
-                if (saved && name && *name) {
+                // SKYUI_V238_DYNAMIC_SECONDARY_CAMERA_V1
+                // Resolve configured PC secondary-fire keyboard bindings.
+                // GTA's bindings are read live; no key is hardcoded.
+                const CPad* capturePad = CPad::GetPad(0);
+
+                const auto& altAction =
+                    ControlsManager.m_actions[PED_FIREWEAPON];
+
+                auto isBoundKeyboardDown = [&](int slot) -> bool {
+                    const unsigned int key =
+                        altAction.keys[slot].keyCode;
+
+                    // 0 and rsNULL represent unused assignments.
+                    if (key == 0 ||
+                        key == static_cast<unsigned int>(rsNULL))
+                        return false;
+
+                    return ControlsManager.GetIsKeyboardKeyDown(
+                        static_cast<RsKeyCodes>(key));
+                };
+
+                const bool pcSecondary =
+                    isBoundKeyboardDown(CONTROLLER_KEYBOARD1) ||
+                    isBoundKeyboardDown(CONTROLLER_KEYBOARD2);
+
+                // SKYUI_V238_CONTROLLER_LAYOUT_V2
+                // Controller mappings are fixed per SkyUI/GInput layout.
+                // PC secondary-fire remains dynamically bound by GTA.
+                const bool controllerActive =
+                    capturePad && HasPadInHands();
+
+                const int controllerLayout =
+                    controllerActive ? GetLiveControllerLayout() : 0;
+
+                const bool controllerSecondary =
+                    controllerActive &&
+                    (
+                        (controllerLayout == 1 &&
+                         capturePad->NewState.LeftShoulder1 != 0) ||
+
+                        (controllerLayout == 2 &&
+                         capturePad->NewState.ButtonCircle != 0)
+                    );
+
+                                // SKYUI_V239_CAMERA_ACTION_LATCH_CONSUME
+                const DWORD captureTick = GetTickCount();
+
+                const bool recentSecondary =
+                    cameraSecondaryLatched &&
+                    static_cast<DWORD>(
+                        captureTick - cameraSecondaryLatchTick) <= 400;
+
+                const bool secondaryCameraShot =
+                    recentSecondary ||
+                    (controllerActive
+                        ? controllerSecondary
+                        : pcSecondary);
+
+                cameraSecondaryLatched = false;
+
+                if (saved && name && *name && secondaryCameraShot) {
                     cameraPreviewPendingPath = resolvedPath;
                     cameraPreviewPending = true;
-                    CameraPreviewTrace("PREVIEW_QUEUED");
                 }
             };
             plugin::patch::RedirectCall(0x70539D, LAMBDA(void, __cdecl, savePhoto, RwCamera*, const char*));
@@ -9813,6 +11129,150 @@ for (int i = 0; i < 5; ++i) {
             skyNativeMapBorder[3] == 0x1B &&
             skyNativeMapBorder[4] == 0x00) {
             plugin::patch::Nop(0x5757B3, 5);
+        }
+
+        // SKYUI_V266_CONDITIONAL_FRAME_CALLS
+        // This replaces V265's permanent NOP test. The eight CALLs
+        // are intercepted individually, leaving 0x727B60 untouched.
+        // Native frame/masks belong to the expanded map, not the tab preview.
+        {
+            using SkyMapFrameCall = void (__cdecl *)(const CRect*, uint32_t);
+            static const SkyMapFrameCall skyMapFrameGate =
+                +[](const CRect* rect, uint32_t packedColor) -> void {
+                    const bool skyPreview =
+                        FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
+                        currentInput != INPUT_STANDARD;
+                    if (skyPreview) return;
+                    reinterpret_cast<SkyMapFrameCall>(0x727B60)(rect, packedColor);
+                };
+
+            const uintptr_t frameCalls[] = {
+                0x575BF6, 0x575C40, 0x575C84, 0x575CCE,
+                0x575D1F, 0x575D6F, 0x575DC2, 0x575E12
+            };
+
+            // Guard every original CALL destination before patching any.
+            bool callsValid = true;
+            for (const auto address : frameCalls) {
+                const auto* instr = reinterpret_cast<const uint8_t*>(address);
+                if (instr[0] != 0xE8) {
+                    callsValid = false;
+                    break;
+                }
+                const int32_t relative =
+                    *reinterpret_cast<const int32_t*>(address + 1);
+                const uintptr_t target =
+                    static_cast<uintptr_t>(static_cast<intptr_t>(address + 5) + relative);
+                if (target != 0x727B60) {
+                    callsValid = false;
+                    break;
+                }
+            }
+
+            if (callsValid) {
+                const intptr_t gate =
+                    reinterpret_cast<intptr_t>(skyMapFrameGate);
+                for (const auto address : frameCalls) {
+                    const int32_t relative = static_cast<int32_t>(
+                        gate - static_cast<intptr_t>(address + 5));
+                    plugin::patch::SetInt(address + 1, relative);
+                }
+            }
+        }
+
+        // SKYUI_MAP_GRID_LINE_SNAP
+        // The game draws the map's grid lines with two CALLs to CSprite2d::DrawRect
+        // (TweaksSA's DisableMapLines NOPs the same two). Instead of removing them,
+        // draw them snapped to whole pixels with a constant thickness.
+        if (skyMapGridSnap) {
+            using SkyGridDrawCall = void (__cdecl *)(const CRect*, uint32_t);
+            static const SkyGridDrawCall skyGridDraw =
+                +[](const CRect* rect, uint32_t packedColor) -> void {
+                    // SKYUI_MAP_GRID_LINE_AA
+                    // The game's grid lines are thin rects at fractional positions, so the
+                    // rasteriser changes their width/position from frame to frame (flicker).
+                    // Redraw each line as 1-pixel-aligned strips whose alpha equals the
+                    // fraction of that pixel the real line covers: exact sub-pixel position
+                    // and thickness, stable and smooth while the map moves or zooms.
+                    const SkyGridDrawCall orig = reinterpret_cast<SkyGridDrawCall>(0x727B60);
+                    auto bad = [](float v) { return !(std::fabs(v) < 1.0e7f); };
+                    if (bad(rect->left) || bad(rect->right) || bad(rect->top) || bad(rect->bottom))
+                        return;
+                    CRect r = *rect;
+                    if (r.left > r.right) std::swap(r.left, r.right);
+                    if (r.top > r.bottom) std::swap(r.top, r.bottom);
+                    auto cl = [](float v) { return (std::min)(30000.0f, (std::max)(-30000.0f, v)); };
+                    r.left = cl(r.left); r.right = cl(r.right);
+                    r.top = cl(r.top);   r.bottom = cl(r.bottom);
+
+                    const bool thinX = (r.right - r.left) < (r.bottom - r.top);
+                    float a0 = thinX ? r.left : r.top;
+                    float a1 = thinX ? r.right : r.bottom;
+                    if (skyMapGridThickness > 0.0f) {
+                        const float c = (a0 + a1) * 0.5f;
+                        a0 = c - skyMapGridThickness * 0.5f;
+                        a1 = c + skyMapGridThickness * 0.5f;
+                    }
+                    // SKYUI_MAP_GRID_FOLLOW_CURSOR
+                    // These two rects are the crosshair lines through the map cursor. The game derives their
+                    // position from the mouse via the radar transforms, which lag and flicker while the map
+                    // zooms. While the mouse is the active device, draw them exactly at the pointer: one
+                    // pixel-aligned rect per line. With a controller (or an invalid mouse position) the
+                    // game's own drawing is left alone.
+                    if (skyMapGridFollowCursor && !SkyMapPadInUse() &&
+                        FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
+                        FrontEndMenuManager.m_nMousePosX >= 0 && FrontEndMenuManager.m_nMousePosX < SCREEN_WIDTH &&
+                        FrontEndMenuManager.m_nMousePosY >= 0 && FrontEndMenuManager.m_nMousePosY < SCREEN_HEIGHT &&
+                        !(FrontEndMenuManager.m_nMousePosX == 0 && FrontEndMenuManager.m_nMousePosY == 0)) {
+                        const int w = (std::max)(1, static_cast<int>(a1 - a0 + 0.5f));
+                        const int m = thinX ? FrontEndMenuManager.m_nMousePosX
+                                            : FrontEndMenuManager.m_nMousePosY;
+                        const float s = static_cast<float>(m - w / 2);
+                        CRect q = r;
+                        if (thinX) { q.left = s; q.right = s + w; }
+                        else       { q.top = s;  q.bottom = s + w; }
+                        orig(&q, packedColor);
+                        return;
+                    }
+                    const int first = static_cast<int>(std::floor(a0));
+                    const int last = static_cast<int>(std::ceil(a1)) - 1;
+                    if (last < first || last - first > 16) {   // not a thin line: draw as is
+                        orig(&r, packedColor);
+                        return;
+                    }
+                    const uint32_t alpha = packedColor >> 24;
+                    for (int i = first; i <= last; ++i) {
+                        const float lo = (std::max)(a0, static_cast<float>(i));
+                        const float hi = (std::min)(a1, static_cast<float>(i) + 1.0f);
+                        const float coverage = hi - lo;
+                        if (coverage <= 0.0f) continue;
+                        const uint32_t a = static_cast<uint32_t>(alpha * coverage + 0.5f);
+                        if (!a) continue;
+                        CRect q = r;
+                        if (thinX) { q.left = static_cast<float>(i); q.right = static_cast<float>(i) + 1.0f; }
+                        else       { q.top = static_cast<float>(i);  q.bottom = static_cast<float>(i) + 1.0f; }
+                        orig(&q, (packedColor & 0x00FFFFFFu) | (a << 24));
+                    }
+                };
+
+            const uintptr_t gridCalls[] = { 0x588284, 0x5882DB };
+            bool gridValid = true;
+            for (const auto address : gridCalls) {
+                const auto* instr = reinterpret_cast<const uint8_t*>(address);
+                if (instr[0] != 0xE8) { gridValid = false; break; }
+                const int32_t relative = *reinterpret_cast<const int32_t*>(address + 1);
+                const uintptr_t target =
+                    static_cast<uintptr_t>(static_cast<intptr_t>(address + 5) + relative);
+                if (target != 0x727B60) { gridValid = false; break; }
+            }
+            if (gridValid) {
+                const intptr_t hook = reinterpret_cast<intptr_t>(skyGridDraw);
+                for (const auto address : gridCalls) {
+                    const int32_t relative = static_cast<int32_t>(
+                        hook - static_cast<intptr_t>(address + 5));
+                    plugin::patch::SetInt(address + 1, relative);
+                }
+            }
         }
 
         InstallSaFrontend();
@@ -9853,8 +11313,142 @@ for (int i = 0; i < 5; ++i) {
 
                 // SKYUI_CAMERA_PREVIEW_V15_GAME_EVENT
         // Request GTA's native frontend startup outside the photo callback.
-        plugin::Events::gameProcessEvent += []() {
+                plugin::Events::gameProcessEvent += []() {
 #ifdef GTASA
+                        // SKYUI_V249_GINPUT_LAYOUT2_CAMERA_SHUTTER
+            // Custom SkyUI mapping, using the GInput-populated CPad state.
+            // Original CPad::UpdatePads always runs first.
+            {
+                static safetyhook::InlineHook v249PadUpdateHook;
+                static bool v249InstallAttempted = GetPrivateProfileIntA("DIAG", "skip_pad_hook", 0, skyMenuOptions.path.c_str()) != 0; // SKYUI_DIAG_SKIP_PAD_HOOK
+
+                if (!v249InstallAttempted) {
+                    v249InstallAttempted = true;
+
+                    auto detour = +[]() -> void {
+                        v249PadUpdateHook.call<void>();
+
+                        if (FrontEndMenuManager.m_bMenuActive ||
+                            FrontEndMenuManager.m_bSaveMenuActive ||
+                            FrontEndMenuManager.m_bGameNotLoaded)
+                            return;
+
+                        CPlayerPed* player = FindPlayerPed();
+                        if (!player)
+                            return;
+
+                        const int slot =
+                            static_cast<int>(player->m_nSelectedWepSlot);
+
+                        if (slot < 0 || slot >= 13)
+                            return;
+
+                        if (player->m_aWeapons[slot].m_eWeaponType != 43)
+                            return;
+                        if (!HasPadInHands() || GetLiveControllerLayout() != 2)
+                            return;
+
+                        CPad* pad = CPad::GetPad(0);
+                        if (!pad)
+                            return;
+
+                        // Only synthesize the native shutter if the real
+                        // R2/RT shutter is not already being pressed.
+                        const bool circleDown =
+                            pad->NewState.ButtonCircle != 0;
+
+                        if (circleDown &&
+                            pad->NewState.RightShoulder2 == 0) {
+
+                            pad->NewState.RightShoulder2 = 255;
+
+                            // Existing SkyUI camera classifier sees B as
+                            // secondary and keeps its YES/NO workflow.
+                        }
+                    };
+
+                    v249PadUpdateHook = safetyhook::create_inline(
+                        reinterpret_cast<void*>(0x541DD0),
+                        detour
+                    );
+                }
+            }
+// SKYUI_V239_CAMERA_ACTION_LATCH_SAMPLE
+            {
+                const DWORD now = GetTickCount();
+                const CPad* pad = CPad::GetPad(0);
+
+                const bool inGameplay =
+                    !FrontEndMenuManager.m_bMenuActive &&
+                    !FrontEndMenuManager.m_bSaveMenuActive &&
+                    !FrontEndMenuManager.m_bGameNotLoaded;
+
+                if (!inGameplay || !pad || !SkyCameraHeld()) {
+                    cameraSecondaryLatched = false;
+                } else {
+                    const bool controllerActive = HasPadInHands();
+
+                    const int layout =
+                        controllerActive ? GetLiveControllerLayout() : 0;
+
+                    
+const auto& alt =
+                        ControlsManager.m_actions[PED_FIREWEAPON];
+
+                    auto boundKeyDown = [&](int slot) -> bool {
+                        const unsigned int key =
+                            alt.keys[slot].keyCode;
+
+                        if (key == 0 ||
+                            key == static_cast<unsigned int>(rsNULL))
+                            return false;
+
+                        return ControlsManager.GetIsKeyboardKeyDown(
+                            static_cast<RsKeyCodes>(key));
+                    };
+
+                    const bool pcSecondary =
+                        !controllerActive &&
+                        (boundKeyDown(CONTROLLER_KEYBOARD1) ||
+                         boundKeyDown(CONTROLLER_KEYBOARD2));
+
+                    const bool controllerSecondary =
+                        controllerActive &&
+                        (
+                            (layout == 1 &&
+                             pad->NewState.LeftShoulder1 != 0) ||
+
+                            (layout == 2 &&
+                             pad->NewState.ButtonCircle != 0)
+                        );
+
+                    const bool primary =
+                        controllerActive
+                            ? (layout == 1
+                                ? pad->NewState.ButtonCircle != 0
+                                : pad->NewState.RightShoulder2 != 0)
+                            : pad->NewMouseControllerState.lmb != 0;
+
+                    if (controllerActive && controllerSecondary) {
+                        // SKYUI_V243_CONTROLLER_ALTERNATE_PRIORITY
+                        // Alternate camera input takes precedence over
+                        // a simultaneously reported primary input.
+                        cameraSecondaryLatched = true;
+                        cameraSecondaryLatchTick = now;
+                    } else if (primary) {
+                        cameraSecondaryLatched = false;
+                    } else if (pcSecondary) {
+                        // Preserve V242 dynamic PC keyboard bindings.
+                        cameraSecondaryLatched = true;
+                        cameraSecondaryLatchTick = now;
+                    } else if (cameraSecondaryLatched &&
+                               static_cast<DWORD>(
+                                   now - cameraSecondaryLatchTick) > 400) {
+                        cameraSecondaryLatched = false;
+                    }
+                }
+            }
+
             auto& menu = FrontEndMenuManager;
 
             if (!cameraPreviewPending ||
@@ -9870,39 +11464,19 @@ for (int i = 0; i < 5; ++i) {
             cameraPreviewStartupRequested = true;
             cameraPreviewOpenedFrontend = true;
 
-            CameraPreviewTrace("FRONTEND_START_REQUEST");
             menu.RequestFrontEndStartUp();
 #endif
         };
         onProcess.before += [](CMenuManager* _this) {
-            // SKYUI_GALLERY_V211_GLOBAL_START_RESUME
 #ifdef GTASA
-            CPad* resumePad = CPad::GetPad(0);
-            if (_this && _this->m_bMenuActive && !_this->m_bGameNotLoaded &&
-                resumePad && resumePad->NewState.Start && !resumePad->OldState.Start) {
-                galleryDeleteConfirmActive = false;
-                galleryDeleteTargetPath.clear();
-                skyNativeDeleteYesPressed = false;
-                cameraPreviewSaveSuccessActive = false;
-                cameraPreviewActive = false;
-                cameraPreviewPending = false;
-                cameraPreviewStartupRequested = false;
-                cameraPreviewOpenedFrontend = false;
-                cameraPreviewPendingPath.clear();
-                cameraSaveConfirmPath.clear();
-                galleryFullView2 = false;
-                galleryFullView = false;
-                saveTabPendingNavigation = -1;
-                saveTabCapturedMouse = -1;
-                saveTabInputBlockedFrame = false;
-                menuSettings.active = false;
-                ChangeState(STATE_CLOSING);
-                _this->RequestFrontEndShutDown();
-                ClearInput();
-                return;
-            }
+            SkyProbeBeforeProcess(_this); // SKYUI_MAP_ZOOM_PROBE
+            SkyPadZoomBeforeProcess(_this); // SKYUI_MAP_ZOOM_PAD
+            SkyApplyWsfMapHooks(_this->m_bMenuActive && _this->m_nCurrentMenuPage == MENUPAGE_MAP &&
+                skyMapZoomEnabled && skyMapZoomOwnInput &&
+                (skyMapZoomUnhookWsf == 1 || (skyMapZoomUnhookWsf == 2 && !SkyMapPadInUse()))); // SKYUI_MAP_ZOOM_UNHOOK_WSF
+            // (removed: dead per-frame trace block)
 #endif
-            PollIniHotReload();
+            // SKYUI_V225: Pause and resume are exclusively native GTA/GInput behavior.
 #ifdef GTASA
             // SKYUI_NATIVE_DELETE_V595: sample the actual native selected row.
             // Native GTA handles up/down and hover/click navigation itself.
@@ -9931,15 +11505,6 @@ for (int i = 0; i < 5; ++i) {
                     }
                 }
             }
-            // SKYUI_SAVE_V8_PROCESS_PROBE: checks whether Save uses this hook.
-            if (_this->m_nCurrentMenuPage == MENUPAGE_CHOOSE_SAVE_SLOT) {
-                static DWORD lastProcessTrace = 0;
-                const DWORD now = GetTickCount();
-                if (static_cast<DWORD>(now - lastProcessTrace) >= 1000) {
-                    TraceSaveTabInput("process-before", -1, _this);
-                    lastProcessTrace = now;
-                }
-            }
 #endif
 
 #ifdef GTASA
@@ -9949,7 +11514,6 @@ for (int i = 0; i < 5; ++i) {
             if (IsSkySavePicker(_this) &&
                 (GetEsc() || GetEscGamePadOnly())) {
                 saveTabPendingNavigation = TAB_SAV;
-                TraceSaveTabInput("back-same-frame", TAB_SAV, _this);
             }
             // SKYUI_SAVE_TAB_INPUT_V4_TRANSITION
             // One frame after the click was consumed, leave the save picker
@@ -9960,7 +11524,6 @@ for (int i = 0; i < 5; ++i) {
                 saveTabHitboxesValid.fill(false);
                 saveTabCapturedMouse = -1;
                 saveTabInputBlockedFrame = false;
-                TraceSaveTabInput("transition-request", requestedTab, _this);
 
                 if (IsSkySavePicker(_this) &&
                     requestedTab >= 0 && requestedTab < NUM_TABS &&
@@ -10013,7 +11576,6 @@ for (int i = 0; i < 5; ++i) {
                 saveTabDebugPageSeen = false;
             } else {
                 if (!saveTabDebugPageSeen) {
-                    TraceSaveTabInput("save-picker-enter", -1, _this);
                     saveTabDebugPageSeen = true;
                 }
 
@@ -10056,16 +11618,12 @@ for (int i = 0; i < 5; ++i) {
                         if (saveTabCapturedMouse >= 0 &&
                             hoveredTab == saveTabCapturedMouse) {
                             saveTabPendingNavigation = saveTabCapturedMouse;
-                            TraceSaveTabInput("tab-released", saveTabCapturedMouse, _this);
-                        } else {
-                            TraceSaveTabInput("footer-release-cancel", saveTabCapturedMouse, _this);
                         }
                         saveTabCapturedMouse = -1;
                     }
                 } else if (mouseDown && (hoveredTab >= 0 || insideFooter)) {
                     saveTabCapturedMouse = hoveredTab >= 0 ? hoveredTab : -2;
                     saveTabInputBlockedFrame = true;
-                    TraceSaveTabInput("press-captured", saveTabCapturedMouse, _this);
                 }
 
                 // SKYUI_SAVE_POINTER_MASK_V6
@@ -10126,6 +11684,7 @@ for (int i = 0; i < 5; ++i) {
 
         onProcess.after += [](CMenuManager* _this) {
 #ifdef GTASA
+            SkyProbeAfterProcess(_this); // SKYUI_MAP_ZOOM_PROBE
             ClampNativeDeleteSelection(_this);
             // SKYUI_NATIVE_DELETE_V595: GTA has already processed NO/YES/BACK.
             if (skyNativeDeleteTestPageId >= 0 &&
@@ -10223,7 +11782,6 @@ for (int i = 0; i < 5; ++i) {
 
                 cameraPreviewStartupRequested = false;
 
-                CameraPreviewTrace("V18_GALLERY_SELECTED");
                 ClearInput();
             }
 #endif
@@ -10269,6 +11827,28 @@ for (int i = 0; i < 5; ++i) {
                 for (const auto& entry : translations) {
                     if (!strcmp(key, entry.nativeKey))
                         return textLoader.Get(entry.localizedKey);
+                }
+            }
+
+            // SKYUI_V282_CONTROLLER_PAD_NATIVE_LABEL
+            // Reuse a known native key on this page; override its text only here.
+            if (key && strcmp(key, "FEC_RED") == 0 &&
+                FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_CONTROLLER_PS2) {
+                auto* controllerScreens =
+                    *reinterpret_cast<CMenuScreen**>(0x576B38);
+                if (controllerScreens &&
+                    controllerScreens[MENUPAGE_CONTROLLER_PS2].m_aEntries[0].m_nAction ==
+                        MENUACTION_SKYUI_CONTROLLER_TYPE) {
+                    static const char* const labels[] = {
+                        "CONTROLLER PAD",       // English
+                        "MANETTE",              // French
+                        "CONTROLLER PAD",       // German
+                        "PANNELLO DI CONTROLLO",// Italian
+                        "PANEL CONTROLADOR"     // Spanish
+                    };
+                    int language = FrontEndMenuManager.m_nPrefsLanguage;
+                    if (language < 0 || language > 4) language = 0;
+                    return labels[language];
                 }
             }
 
@@ -10390,7 +11970,8 @@ for (int i = 0; i < 5; ++i) {
                 page == MENUPAGE_CONTROLLER_PS2 &&
                 (action == MENUACTION_CONTROLLER_CONFIG ||
                  action == MENUACTION_CONTROLLER_DISPLAY ||
-                 action == MENUACTION_CONTROLLER_VIBRATION);
+                 action == MENUACTION_CONTROLLER_VIBRATION ||
+                 action == MENUACTION_SKYUI_CONTROLLER_TYPE);
 
             const bool graphicsAspectValue =
                 page == MENUPAGE_DISPLAY_ADVANCED &&
@@ -10534,8 +12115,13 @@ for (int i = 0; i < 5; ++i) {
 #else
         auto userInput = [](CMenuManager* _this, uint32_t) SKY_FASTCALL_LAMBDA {
 #ifdef GTASA
-            // SKYUI_GALLERY_V211: prevent a native YES/NO/OK after global START.
-            if (_this->m_bShutDownFrontEndRequested) return;
+            // SKYUI_V233: START shutdown owns this input frame.
+            if (menuState == STATE_CLOSING) {
+                return;
+            }            // SKYUI_GALLERY_V211: prevent a native YES/NO/OK after global START.
+            if (_this->m_bShutDownFrontEndRequested) {
+                return;
+            }
             // SKYUI_GALLERY_REMOVED_SUCCESS_V205_INPUT: same hitbox/mouse as camera OK,
             // but stay in the frontend and go back to Gallery, never gameplay.
             if (IsNativePhotoRemovedPage(_this)) {
@@ -10549,6 +12135,8 @@ for (int i = 0; i < 5; ++i) {
                     mx <= SCREEN_WIDTH * 0.5f + ScaleX(100.0f) &&
                     my >= ScaleY(225.0f) && my <= ScaleY(290.0f);
                 if (GetEnter() || GetEsc() || GetEscGamePadOnly() || overOk) {
+                    // SKYUI_V237_NATIVE_CONFIRM_SOUNDS: deleted-photo OK
+                    AudioEngine.ReportFrontendAudioEvent(FE_SOUND_ENTER, 0.0f, 1.0f);
                     _this->SwitchToNewScreen(MENUPAGE_GALLERY);
                     currentInput = INPUT_STANDARD;
                     scanGalleryPhotos = true;
@@ -10570,7 +12158,8 @@ for (int i = 0; i < 5; ++i) {
                     mx <= SCREEN_WIDTH * 0.5f + ScaleX(100.0f) &&
                     my >= ScaleY(225.0f) && my <= ScaleY(290.0f);
                 if (GetEnter() || GetEsc() || GetEscGamePadOnly() || overOk) {
-                    CameraPreviewTrace("V203_NATIVE_OK_OR_BACK");
+                    // SKYUI_V237_NATIVE_CONFIRM_SOUNDS: saved-photo OK
+                    AudioEngine.ReportFrontendAudioEvent(FE_SOUND_ENTER, 0.0f, 1.0f);
                     cameraPreviewSaveSuccessActive = false;
                     cameraPreviewActive = false;
                     cameraPreviewPending = false;
@@ -10588,6 +12177,34 @@ for (int i = 0; i < 5; ++i) {
             // GTA's default external-page selection can get stuck on the
             // informational question. Keep actual native confirm/back.
             if (IsNativeDeletePage(_this)) {
+                // SKYUI_V236_NATIVE_DELETE_CONTROLLER_BACK
+                // GetEsc() already respects controller layout:
+                // Layout 1 = Triangle/Y; Layout 2 = Circle/B.
+                // Handle BACK before native GTA input.
+                if (GetEsc()) {
+                    // SKYUI_V237_NATIVE_CONFIRM_SOUNDS: native Delete BACK
+                    AudioEngine.ReportFrontendAudioEvent(FE_SOUND_BACK, 0.0f, 1.0f);
+                    const bool confirmationPage =
+                        _this->m_nCurrentMenuPage == skyNativeDeleteTestPageId;
+
+                    skyNativeDeleteYesPressed = false;
+                    skyNativeDeleteScope = 0;
+                    galleryDeleteTargetPath.clear();
+
+                    if (confirmationPage) {
+                        // Confirmation -> choose ONE/ALL.
+                        _this->SwitchToNewScreen(skyNativeDeleteChoicePageId);
+                    } else {
+                        // Choose ONE/ALL -> Gallery.
+                        _this->SwitchToNewScreen(MENUPAGE_GALLERY);
+                        currentInput = INPUT_STANDARD;
+                        scanGalleryPhotos = true;
+                    }
+
+                    ClearInput();
+                    return;
+                }
+
                 if (GetUp() || GetDown()) {
                     const int previous = _this->m_nCurrentMenuEntry;
                     const int next = previous == skyNativeDeleteYesRow
@@ -10610,27 +12227,12 @@ for (int i = 0; i < 5; ++i) {
             if (_this->m_nCurrentMenuPage == MENUPAGE_GALLERY &&
                 currentInput == INPUT_STANDARD && galleryConsumeNativeInputFrame)
                 return;
-            // SKYUI_SAVE_V8_USERINPUT_PROBE: non-click sampled input trace.
-            if (_this->m_nCurrentMenuPage == MENUPAGE_CHOOSE_SAVE_SLOT) {
-                static DWORD lastUserInputTrace = 0;
-                const DWORD now = GetTickCount();
-                if (static_cast<DWORD>(now - lastUserInputTrace) >= 1000) {
-                    TraceSaveTabInput("userinput-enter", -1, _this);
-                    lastUserInputTrace = now;
-                }
-            }
-            // SKYUI_SAVE_USERINPUT_TRACE_V7
-            if (IsSkySavePicker(_this)) {
-                CPad* p = CPad::GetPad(0);
-                if (GetEsc() || GetEscGamePadOnly() ||
-                    p->NewMouseControllerState.lmb != p->OldMouseControllerState.lmb)
-                    TraceSaveTabInput("userinput", saveTabInputBlockedFrame ? 1 : 0, _this);
-            }
             // SKYUI_SAVE_TAB_INPUT_V5_NATIVE_USERINPUT_GUARD
             // onProcess.before already captured and suppressed press/release.
             // Do not forward the same input to the native save-slot handler.
-            if (saveTabInputBlockedFrame && IsSkySavePicker(_this))
+            if (saveTabInputBlockedFrame && IsSkySavePicker(_this)) {
                 return;
+            }
 
             // ModLoader root owns a native BACK control in the same lower-screen
             // region as the SkyUI tabs. Consume our tab click here BEFORE
@@ -10649,21 +12251,15 @@ for (int i = 0; i < 5; ++i) {
                     const float mx = static_cast<float>(_this->m_nMousePosX);
                     const float my = static_cast<float>(_this->m_nMousePosY);
 
-                    const int32_t tabIds[5] = {
-                        TAB_SAV,
-                        TAB_CON,
-                        TAB_AUD,
-                        TAB_DIS,
-                        TAB_GRA
-                    };
 
-                    for (int32_t i = 0; i < 5; ++i) {
+
+                    for (int32_t i = 0; i < modLoaderVisibleTabCount; ++i) {
                         const CRect& rect = modLoaderTabHitboxes[i];
 
                         if (mx > rect.left && mx < rect.right &&
                             my > rect.top  && my < rect.bottom) {
 
-                            modLoaderPendingTab = tabIds[i];
+                            modLoaderPendingTab = modLoaderVisibleTabIds[i];
                             modLoaderReturnPending = false;
 
                             // Consume this physical click so native ModLoader
@@ -10703,12 +12299,16 @@ for (int i = 0; i < 5; ++i) {
                         targetPage = MENUPAGE_DISPLAY_SETTINGS;
                         break;
 
-                    case TAB_GRA:
+                    case TAB_GRA:                        if (skyOgTab) return;
                         targetPage = MENUPAGE_DISPLAY_ADVANCED;
                         break;
-
                     default:
-                        return;
+                        // SkyUI's existing target-page mapping handles
+                        // BRIEF / MAP / STATS / GALLERY (and future tabs).
+                        if (tab < 0 || static_cast<size_t>(tab) >= tabs.size()) return;
+                        targetPage = tabs.at(tab).targetPage;
+                        if (targetPage == MENUPAGE_NONE) return;
+                        break;
                 }
 
                 menuSettings.active = false;
@@ -10749,6 +12349,13 @@ for (int i = 0; i < 5; ++i) {
                 _this->m_bStandardInput = true;
 
                 _this->SwitchToNewScreen(MENUPAGE_NEW_GAME);
+
+                // SKYUI_V262_MODLOADER_BACK_SOUND
+                AudioEngine.ReportFrontendAudioEvent(
+                    FE_SOUND_BACK,
+                    0.0f,
+                    1.0f
+                );
                 _this->m_nCurrentMenuEntry = 0;
 
                 menuSettings.active = false;
@@ -10783,12 +12390,27 @@ for (int i = 0; i < 5; ++i) {
                 }
             }
 #endif
-if (!KnownMenu(_this)) { _this->UserInput(); return; }
+#ifdef GTASA
+            // SKYUI_V234_PERMANENT_FEATURES - native START experiments retired.
+            if (!KnownMenu(_this)) {
+                _this->UserInput();
+                return;
+            }
+            if (!SettingsActive() && currentInput == INPUT_STANDARD) {
+                if (GetEsc() || GetEscGamePadOnly() || GetCheckHoverForStandardInput(_this)) {
+                    SkyMapDragInputMask skyMapDragMask(_this); // SKYUI_V317_MAP_DRAG
+                    SkyNativeWheelMask skyNativeWheelMask(_this); // SKYUI_NATIVE_WHEEL_MASK
+                    _this->UserInput();
+                }
+            }
+#else
+            if (!KnownMenu(_this)) { _this->UserInput(); return; }
             if (!SettingsActive() && currentInput == INPUT_STANDARD) {
                 if (GetEsc() || GetEscGamePadOnly() || GetCheckHoverForStandardInput(_this)) {
                     _this->UserInput();
                 }
             }
+#endif
         };
 #endif
 

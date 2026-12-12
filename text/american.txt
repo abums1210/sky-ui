@@ -10,6 +10,9 @@ Language
 [SKCTRL]
 Controller
 
+[SK_CTY]
+Controller Pad
+
 [SK_MODC]
 Mod Configuration
 

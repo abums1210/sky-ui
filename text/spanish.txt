@@ -10,6 +10,9 @@ Idioma
 [SKCTRL]
 Mando
 
+[SK_CTY]
+Mando
+
 [SK_MODC]
 Configuración de mods
 
