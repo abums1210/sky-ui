@@ -33,28 +33,3 @@ STAGE3*.txt
 *-diagnostic.txt
 *-trace.txt
 project_files/*.vcxproj.user
-
-# --- cleanup additions ---
-.vs/
-*.user
-*.bak*
-*.backup*
-backup/
-backups/
-output/
-_gallery_update/
-_wsfix_reference/
-*.asi
-*.gxt
-build-*.txt
-/SkyUI*.txt
-/SkyUI.text
-/SkyUI_Main_probe_disabled.cpp
-/CameraPreview*.txt
-/v13-history-*
-/Add-ReadWatch.ps1
-/Disable-SkyUIMapZoomProbe.ps1
-Fix-MapZoomCursor.ps1
-source/Main - *
-source/Main.cpp *
-source/Main.cpp.*

@@ -1,5 +1,5 @@
 workspace "sky-ui"
-        toolset "v145"
+	toolset "v143"
 	configurations { "ReleaseSA", "DebugSA", "ReleaseVC", "DebugVC", "ReleaseIII", "DebugIII" }
 	location "project_files"
    
@@ -16,13 +16,14 @@ project "sky-ui"
 	disablewarnings { "4244", "4800", "4305", "4073", "4838", "4996", "4221", "4430", "26812", "26495", "6031" }
 
 	files {
-        "source/Main.cpp",
-        "source/LoadingScreen.cpp",
-        "source/Settings.cpp",
-}
+		"src/**.cpp",
+		"include/**.h",
+		"include/**.hpp",
+	}
 	
 	includedirs { 
-		"source/**",
+		"include",
+		"include/**",
 	}
 	
 	includedirs {
@@ -35,26 +36,30 @@ project "sky-ui"
 		includedirs {
 			"$(PLUGIN_SDK_DIR)/plugin_III/",
 			"$(PLUGIN_SDK_DIR)/plugin_III/game_III/",
-            "$(PLUGIN_SDK_DIR)/plugin_III/game_III/rw/",
+			"$(PLUGIN_SDK_DIR)/plugin_III/game_III/enums/",
+			"$(PLUGIN_SDK_DIR)/plugin_III/game_III/rw/",
+			"$(PLUGIN_SDK_DIR)/shared/rwd3d9/",
 			"$(RWD3D9_DIR)/source"
 		}
-		targetname "SkyUI"
+		targetname "SkyUI.III"
 		debugdir "$(GTA_III_DIR)"
 		debugcommand "$(GTA_III_DIR)/gta3.exe"
-		postbuildcommands "copy /y \"$(TargetPath)\" \"$(GTA_III_DIR)\\scripts\\SkyUI.asi\""
+		postbuildcommands "copy /y \"$(TargetPath)\" \"$(GTA_III_DIR)\\scripts\\SkyUI.III.asi\""
 		
 	filter { "configurations:*VC" }	
 		defines { "GTAVC", "PLUGIN_SGV_10EN" }	
 		includedirs {
 			"$(PLUGIN_SDK_DIR)/plugin_vc/",
 			"$(PLUGIN_SDK_DIR)/plugin_vc/game_vc/",
-            "$(PLUGIN_SDK_DIR)/plugin_vc/game_vc/rw/",
+			"$(PLUGIN_SDK_DIR)/plugin_vc/game_vc/enums/",
+			"$(PLUGIN_SDK_DIR)/plugin_vc/game_vc/rw/",
+			"$(PLUGIN_SDK_DIR)/shared/rwd3d9/",
 			"$(RWD3D9_DIR)/source"
 		}
-		targetname "SkyUI"
+		targetname "SkyUI.VC"
 		debugdir "$(GTA_VC_DIR)"
 		debugcommand "$(GTA_VC_DIR)/gta-vc.exe"
-		postbuildcommands "copy /y \"$(TargetPath)\" \"$(GTA_VC_DIR)\\scripts\\SkyUI.asi\""
+		postbuildcommands "copy /y \"$(TargetPath)\" \"$(GTA_VC_DIR)\\scripts\\SkyUI.VC.asi\""
 	
 	filter { "configurations:*SA" }
 		defines { "GTASA", "PLUGIN_SGV_10US" }
@@ -64,10 +69,10 @@ project "sky-ui"
             "$(PLUGIN_SDK_DIR)/plugin_sa/game_sa/rw",
                         "$(PLUGIN_SDK_DIR)/plugin_sa/game_sa/enums"
 		}
-		targetname "SkyUI"
+		targetname "SkyUI.SA"
 		debugdir "$(GTA_SA_DIR)"
 		debugcommand "$(GTA_SA_DIR)/gta-sa.exe"
-		postbuildcommands "copy /y \"$(TargetPath)\" \"$(GTA_SA_DIR)\\scripts\\SkyUI.asi\""
+		postbuildcommands "copy /y \"$(TargetPath)\" \"$(GTA_SA_DIR)\\scripts\\SkyUI.SA.asi\""
 	
 	filter { }
 	

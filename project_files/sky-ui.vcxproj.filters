@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="include">
+      <UniqueIdentifier>{89AF369E-F58E-B539-FEA6-40106A051C9B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src">
+      <UniqueIdentifier>{2DAB880B-99B4-887C-2230-9F7C8E38947C}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\include\BuildConfig.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\CallbackRegistry.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\ConfigHelper.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\DirectImageRasterizer.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\GInputNative.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\GInputSettings.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\GXTConfig.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\Gallery.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\HelpPrompts.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\ImgLoader.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\Input.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\LoadingScreen.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\Map.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\MenuNav.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\MenuNavigation.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\MenuOptions.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\ModuleList.hpp">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\NativePages.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\Renderer.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\SA_Frontend.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\Settings.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\SettingsPanel.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\Skins.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\SkyUI.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\SkyUIAPI.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\SkyUISettings.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\Utility.h">
+      <Filter>include</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\CallbackRegistry.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ConfigHelper.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\GInputSettings.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\GXTConfig.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Gallery.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\HelpPrompts.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ImgLoader.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Input.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\LoadingScreen.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Main.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Map.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\MenuNav.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\MenuOptions.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\NativePages.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Renderer.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\SA_Frontend.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Settings.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\SettingsPanel.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Skins.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\SkyUISettings.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+  </ItemGroup>
+</Project>

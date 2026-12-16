@@ -37,37 +37,37 @@
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugSA|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseVC|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugVC|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseIII|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugIII|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
@@ -95,42 +95,42 @@
     <LinkIncremental>false</LinkIncremental>
     <OutDir>..\output\asi\</OutDir>
     <IntDir>..\output\obj\ReleaseSA\</IntDir>
-    <TargetName>SkyUI</TargetName>
+    <TargetName>SkyUI.SA</TargetName>
     <TargetExt>.asi</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugSA|Win32'">
     <LinkIncremental>true</LinkIncremental>
     <OutDir>..\output\asi\</OutDir>
     <IntDir>..\output\obj\DebugSA\</IntDir>
-    <TargetName>SkyUI</TargetName>
+    <TargetName>SkyUI.SA</TargetName>
     <TargetExt>.asi</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseVC|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <OutDir>..\output\asi\</OutDir>
     <IntDir>..\output\obj\ReleaseVC\</IntDir>
-    <TargetName>SkyUI</TargetName>
+    <TargetName>SkyUI.VC</TargetName>
     <TargetExt>.asi</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugVC|Win32'">
     <LinkIncremental>true</LinkIncremental>
     <OutDir>..\output\asi\</OutDir>
     <IntDir>..\output\obj\DebugVC\</IntDir>
-    <TargetName>SkyUI</TargetName>
+    <TargetName>SkyUI.VC</TargetName>
     <TargetExt>.asi</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseIII|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <OutDir>..\output\asi\</OutDir>
     <IntDir>..\output\obj\ReleaseIII\</IntDir>
-    <TargetName>SkyUI</TargetName>
+    <TargetName>SkyUI.III</TargetName>
     <TargetExt>.asi</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugIII|Win32'">
     <LinkIncremental>true</LinkIncremental>
     <OutDir>..\output\asi\</OutDir>
     <IntDir>..\output\obj\DebugIII\</IntDir>
-    <TargetName>SkyUI</TargetName>
+    <TargetName>SkyUI.III</TargetName>
     <TargetExt>.asi</TargetExt>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseSA|Win32'">
@@ -139,8 +139,8 @@
       <WarningLevel>Level3</WarningLevel>
       <DisableSpecificWarnings>4244;4800;4305;4073;4838;4996;4221;4430;26812;26495;6031;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NON_CONFORMING_SWPRINTFS;_USE_MATH_DEFINES;RW;GTASA;PLUGIN_SGV_10US;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\rw;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\enums;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <AdditionalIncludeDirectories>..\include;$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\rw;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\enums;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <DebugInformationFormat>None</DebugInformationFormat>
       <Optimization>Full</Optimization>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
@@ -151,17 +151,16 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>plugin.lib;d3d9.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>plugin.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(PLUGIN_SDK_DIR)\output\lib;$(PLUGIN_SDK_DIR)\shared\bass;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <ImportLibrary>..\output\asi\SkyUI.lib</ImportLibrary>
+      <ImportLibrary>..\output\asi\SkyUI.SA.lib</ImportLibrary>
       <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
-      <ProgramDatabaseFile>$(OutDir)$(TargetName).pdb</ProgramDatabaseFile>
     </Link>
     <PostBuildEvent>
-      <Command>copy /y "$(TargetPath)" "$(GTA_SA_DIR)\scripts\SkyUI.asi"</Command>
+      <Command>copy /y "$(TargetPath)" "$(GTA_SA_DIR)\scripts\SkyUI.SA.asi"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='DebugSA|Win32'">
@@ -170,7 +169,7 @@
       <WarningLevel>Level3</WarningLevel>
       <DisableSpecificWarnings>4244;4800;4305;4073;4838;4996;4221;4430;26812;26495;6031;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NON_CONFORMING_SWPRINTFS;_USE_MATH_DEFINES;RW;GTASA;PLUGIN_SGV_10US;DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\rw;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\enums;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\include;$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\rw;$(PLUGIN_SDK_DIR)\plugin_sa\game_sa\enums;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
       <Optimization>Disabled</Optimization>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
@@ -181,11 +180,11 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>plugin_d.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(PLUGIN_SDK_DIR)\output\lib;$(PLUGIN_SDK_DIR)\shared\bass;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <ImportLibrary>..\output\asi\SkyUI.lib</ImportLibrary>
+      <ImportLibrary>..\output\asi\SkyUI.SA.lib</ImportLibrary>
       <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
-      <Command>copy /y "$(TargetPath)" "$(GTA_SA_DIR)\scripts\SkyUI.asi"</Command>
+      <Command>copy /y "$(TargetPath)" "$(GTA_SA_DIR)\scripts\SkyUI.SA.asi"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseVC|Win32'">
@@ -194,7 +193,7 @@
       <WarningLevel>Level3</WarningLevel>
       <DisableSpecificWarnings>4244;4800;4305;4073;4838;4996;4221;4430;26812;26495;6031;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NON_CONFORMING_SWPRINTFS;_USE_MATH_DEFINES;RW;GTAVC;PLUGIN_SGV_10EN;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc\rw;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\include;$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc\enums;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc\rw;$(PLUGIN_SDK_DIR)\shared\rwd3d9;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DebugInformationFormat>None</DebugInformationFormat>
       <Optimization>Full</Optimization>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -211,11 +210,11 @@
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>plugin_vc.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(PLUGIN_SDK_DIR)\output\lib;$(PLUGIN_SDK_DIR)\shared\bass;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <ImportLibrary>..\output\asi\SkyUI.lib</ImportLibrary>
+      <ImportLibrary>..\output\asi\SkyUI.VC.lib</ImportLibrary>
       <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
-      <Command>copy /y "$(TargetPath)" "$(GTA_VC_DIR)\scripts\SkyUI.asi"</Command>
+      <Command>copy /y "$(TargetPath)" "$(GTA_VC_DIR)\scripts\SkyUI.VC.asi"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='DebugVC|Win32'">
@@ -224,7 +223,7 @@
       <WarningLevel>Level3</WarningLevel>
       <DisableSpecificWarnings>4244;4800;4305;4073;4838;4996;4221;4430;26812;26495;6031;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NON_CONFORMING_SWPRINTFS;_USE_MATH_DEFINES;RW;GTAVC;PLUGIN_SGV_10EN;DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc\rw;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\include;$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc\enums;$(PLUGIN_SDK_DIR)\plugin_vc\game_vc\rw;$(PLUGIN_SDK_DIR)\shared\rwd3d9;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
       <Optimization>Disabled</Optimization>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
@@ -235,11 +234,11 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>plugin_vc_d.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(PLUGIN_SDK_DIR)\output\lib;$(PLUGIN_SDK_DIR)\shared\bass;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <ImportLibrary>..\output\asi\SkyUI.lib</ImportLibrary>
+      <ImportLibrary>..\output\asi\SkyUI.VC.lib</ImportLibrary>
       <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
-      <Command>copy /y "$(TargetPath)" "$(GTA_VC_DIR)\scripts\SkyUI.asi"</Command>
+      <Command>copy /y "$(TargetPath)" "$(GTA_VC_DIR)\scripts\SkyUI.VC.asi"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseIII|Win32'">
@@ -248,7 +247,7 @@
       <WarningLevel>Level3</WarningLevel>
       <DisableSpecificWarnings>4244;4800;4305;4073;4838;4996;4221;4430;26812;26495;6031;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NON_CONFORMING_SWPRINTFS;_USE_MATH_DEFINES;RW;GTA3;PLUGIN_SGV_10EN;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III\rw;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\include;$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III\enums;$(PLUGIN_SDK_DIR)\plugin_III\game_III\rw;$(PLUGIN_SDK_DIR)\shared\rwd3d9;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DebugInformationFormat>None</DebugInformationFormat>
       <Optimization>Full</Optimization>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -265,11 +264,11 @@
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>plugin_iii.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(PLUGIN_SDK_DIR)\output\lib;$(PLUGIN_SDK_DIR)\shared\bass;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <ImportLibrary>..\output\asi\SkyUI.lib</ImportLibrary>
+      <ImportLibrary>..\output\asi\SkyUI.III.lib</ImportLibrary>
       <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
-      <Command>copy /y "$(TargetPath)" "$(GTA_III_DIR)\scripts\SkyUI.asi"</Command>
+      <Command>copy /y "$(TargetPath)" "$(GTA_III_DIR)\scripts\SkyUI.III.asi"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='DebugIII|Win32'">
@@ -278,7 +277,7 @@
       <WarningLevel>Level3</WarningLevel>
       <DisableSpecificWarnings>4244;4800;4305;4073;4838;4996;4221;4430;26812;26495;6031;%(DisableSpecificWarnings)</DisableSpecificWarnings>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;_CRT_NON_CONFORMING_SWPRINTFS;_USE_MATH_DEFINES;RW;GTA3;PLUGIN_SGV_10EN;DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III\rw;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\include;$(PLUGIN_SDK_DIR)\shared;$(PLUGIN_SDK_DIR)\shared\game;$(PLUGIN_SDK_DIR)\plugin_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III;$(PLUGIN_SDK_DIR)\plugin_III\game_III\enums;$(PLUGIN_SDK_DIR)\plugin_III\game_III\rw;$(PLUGIN_SDK_DIR)\shared\rwd3d9;$(RWD3D9_DIR)\source;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
       <Optimization>Disabled</Optimization>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
@@ -289,17 +288,65 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>plugin_iii_d.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(PLUGIN_SDK_DIR)\output\lib;$(PLUGIN_SDK_DIR)\shared\bass;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <ImportLibrary>..\output\asi\SkyUI.lib</ImportLibrary>
+      <ImportLibrary>..\output\asi\SkyUI.III.lib</ImportLibrary>
       <AdditionalOptions>/SAFESEH:NO %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
-      <Command>copy /y "$(TargetPath)" "$(GTA_III_DIR)\scripts\SkyUI.asi"</Command>
+      <Command>copy /y "$(TargetPath)" "$(GTA_III_DIR)\scripts\SkyUI.III.asi"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\source\LoadingScreen.cpp" />
-    <ClCompile Include="..\source\Main.cpp" />
-    <ClCompile Include="..\source\Settings.cpp" />
+    <ClInclude Include="..\include\BuildConfig.h" />
+    <ClInclude Include="..\include\CallbackRegistry.h" />
+    <ClInclude Include="..\include\ConfigHelper.h" />
+    <ClInclude Include="..\include\DirectImageRasterizer.h" />
+    <ClInclude Include="..\include\GInputNative.h" />
+    <ClInclude Include="..\include\GInputSettings.h" />
+    <ClInclude Include="..\include\GXTConfig.h" />
+    <ClInclude Include="..\include\Hooks.h" />
+    <ClInclude Include="..\include\Gallery.h" />
+    <ClInclude Include="..\include\HelpPrompts.h" />
+    <ClInclude Include="..\include\ImgLoader.h" />
+    <ClInclude Include="..\include\Input.h" />
+    <ClInclude Include="..\include\LoadingScreen.h" />
+    <ClInclude Include="..\include\Map.h" />
+    <ClInclude Include="..\include\MenuNav.h" />
+    <ClInclude Include="..\include\MenuNavigation.h" />
+    <ClInclude Include="..\include\MenuOptions.h" />
+    <ClInclude Include="..\include\ModuleList.hpp" />
+    <ClInclude Include="..\include\NativePages.h" />
+    <ClInclude Include="..\include\Renderer.h" />
+    <ClInclude Include="..\include\SA_Frontend.h" />
+    <ClInclude Include="..\include\Settings.h" />
+    <ClInclude Include="..\include\SettingsPanel.h" />
+    <ClInclude Include="..\include\Skins.h" />
+    <ClInclude Include="..\include\SkyUI.h" />
+    <ClInclude Include="..\include\SkyUIAPI.h" />
+    <ClInclude Include="..\include\SkyUISettings.h" />
+    <ClInclude Include="..\include\Utility.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\CallbackRegistry.cpp" />
+    <ClCompile Include="..\src\ConfigHelper.cpp" />
+    <ClCompile Include="..\src\GInputSettings.cpp" />
+    <ClCompile Include="..\src\GXTConfig.cpp" />
+    <ClCompile Include="..\src\Hooks.cpp" />
+    <ClCompile Include="..\src\Gallery.cpp" />
+    <ClCompile Include="..\src\HelpPrompts.cpp" />
+    <ClCompile Include="..\src\ImgLoader.cpp" />
+    <ClCompile Include="..\src\Input.cpp" />
+    <ClCompile Include="..\src\LoadingScreen.cpp" />
+    <ClCompile Include="..\src\Main.cpp" />
+    <ClCompile Include="..\src\Map.cpp" />
+    <ClCompile Include="..\src\MenuNav.cpp" />
+    <ClCompile Include="..\src\MenuOptions.cpp" />
+    <ClCompile Include="..\src\NativePages.cpp" />
+    <ClCompile Include="..\src\Renderer.cpp" />
+    <ClCompile Include="..\src\SA_Frontend.cpp" />
+    <ClCompile Include="..\src\Settings.cpp" />
+    <ClCompile Include="..\src\SettingsPanel.cpp" />
+    <ClCompile Include="..\src\Skins.cpp" />
+    <ClCompile Include="..\src\SkyUISettings.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
