@@ -32,6 +32,13 @@ public:
 #endif
 
     static bool InstallPreservingHook(uintptr_t address, std::initializer_list<uint8_t> expected, safetyhook::MidHookFn callback);
+#if defined(GTA3)
+    static void MenuHooksIII();
+#elif defined(GTAVC)
+    static void MenuHooksVC();
+#elif defined(GTASA)
+    static void MenuHooksSA();
+#endif
     static void Install();
 
     static void OnInitRw();

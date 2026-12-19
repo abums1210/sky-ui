@@ -31,17 +31,7 @@ static void PrintHeaderTracked(float x, float y, const plugin::char_t* headerTex
     }
 }
 
-static void ResetCameraPreviewState() {
-    Gallery::cameraPreviewSaveSuccessActive = false;
-    Gallery::cameraPreviewActive = false;
-    Gallery::cameraPreviewPending = false;
-    Gallery::cameraPreviewStartupRequested = false;
-    Gallery::cameraPreviewOpenedFrontend = false;
-    Gallery::cameraPreviewPendingPath.clear();
-    Gallery::cameraSaveConfirmPath.clear();
-}
-
-static float GetSaRowWidth(CMenuManager* _this, int32_t firstVisible, int32_t wantedCount) {
+static float GetSARowWidth(CMenuManager* _this, int32_t firstVisible, int32_t wantedCount) {
     float width = 0.0f;
     int32_t visibleIndex = 0, added = 0;
     uint32_t i;
@@ -55,7 +45,7 @@ static float GetSaRowWidth(CMenuManager* _this, int32_t firstVisible, int32_t wa
             str = GXTConfig::Get(SkyUI::tabs.at(i).str);
 
             if (added > 0)
-                width += ScaleY(TABS_SPACING); // SKYUI_V268_UNIFORM_TAB_SPACING
+                width += ScaleY(Settings::tabLayout.spacing); // SKYUI_V268_UNIFORM_TAB_SPACING
 
             width += Renderer::SkyTabWidthFor(static_cast<int32_t>(i), str);
             ++added;
@@ -68,6 +58,197 @@ static float GetSaRowWidth(CMenuManager* _this, int32_t firstVisible, int32_t wa
     }
 
     return width;
+}
+#endif
+
+template <typename T, size_t N>
+static constexpr size_t ArrayCount(const T (&)[N]) {
+    return N;
+}
+
+#ifdef GTASA
+static constexpr float kSAControllerRowY[9] = { -64.1f, -48.4f, -32.8f, -17.2f, -0.8f, 14.1f, 30.5f, 46.1f, 61.7f };
+
+static void DrawSAControllerColumns(float x, float y) {
+    const int layout = SkyUI::configLayout;
+    const bool inCar = SkyUI::prefsDisplayOnFootInCar;
+    const char* leftKeys[9] = {};
+    const char* rightKeys[9] = {};
+    int i = 0;
+
+    if (SkyUI::prefsConfigSetup == 0 && inCar) {
+        leftKeys[0] = layout ? "FEC_LL" : "FEC_RL"; leftKeys[1] = "FEC_CAW"; leftKeys[2] = "FEC_TSK";
+        leftKeys[3] = "FEC_RSC"; leftKeys[4] = "FEC_NA"; leftKeys[5] = "FEC_RSP";
+        leftKeys[6] = "FEC_VES"; leftKeys[7] = layout ? "FEC_HOR" : "FEC_HOV"; leftKeys[8] = "FEC_CAM";
+
+        rightKeys[0] = layout ? "FEC_LL" : "FEC_RR"; rightKeys[1] = "FEC_HAB";
+        rightKeys[2] = layout ? "FEC_BRA" : "FEC_REV"; rightKeys[3] = "FEC_EXV";
+        rightKeys[4] = layout ? "FEC_FWE" : "FEC_ALW";
+        rightKeys[5] = layout == 2 ? "FEC_THR" : layout == 1 ? "FEC_HCA" : "FEC_ACC";
+        rightKeys[6] = layout ? "FEC_TUC" : "FEC_MCA"; rightKeys[7] = layout ? "FEC_SM3" : "FEC_GER";
+        rightKeys[8] = "FEC_PAU";
+    } else if (SkyUI::prefsConfigSetup == 0) {
+        leftKeys[0] = layout ? "FEC_CWL" : "FEC_ZSO"; leftKeys[1] = "FEC_FWT"; leftKeys[2] = "FEC_TKP";
+        leftKeys[3] = "FEC_GAM"; leftKeys[4] = "FEC_TKN"; leftKeys[5] = "FEC_GPM";
+        leftKeys[6] = layout ? "FEC_MOV" : "FEC_STR"; leftKeys[7] = layout ? "FEC_CR3" : "FEC_DK3";
+        leftKeys[8] = "FEC_CAM";
+
+        rightKeys[0] = layout ? "FEC_CWR" : "FEC_ZSI"; rightKeys[1] = "FEC_TAR"; rightKeys[2] = "FEC_JMP";
+        rightKeys[3] = layout == 2 ? "FEC_ENV" : layout == 1 ? "FEC_PKU" : "FEC_USE";
+        rightKeys[4] = layout == 2 ? "FEC_DUW" : layout == 1 ? "FEC_ATT" : "FEC_FWE";
+        rightKeys[5] = layout ? "FEC_SWF" : "FEC_RN2"; rightKeys[6] = layout ? "FEC_MCA" : "FEC_MSC";
+        rightKeys[7] = "FEC_LB4"; rightKeys[8] = "FEC_PAU";
+    } else if (SkyUI::prefsConfigSetup == 1 && inCar) {
+        leftKeys[0] = layout ? "FEC_BRA" : "FEC_REV"; leftKeys[1] = "FEC_LL"; leftKeys[2] = "FEC_TSK";
+        leftKeys[3] = "FEC_RSC"; leftKeys[4] = "FEC_NA"; leftKeys[5] = "FEC_RSP";
+        leftKeys[6] = "FEC_VES"; leftKeys[7] = "FEC_HOV"; leftKeys[8] = layout ? "FEC_TRP" : "FEC_CAM";
+
+        rightKeys[0] = "FEC_ACC"; rightKeys[1] = "FEC_LR"; rightKeys[2] = "FEC_NA";
+        rightKeys[3] = "FEC_EXV"; rightKeys[4] = "FEC_ALW"; rightKeys[5] = "FEC_HCA";
+        rightKeys[6] = "FEC_MCA"; rightKeys[7] = "FEC_GER"; rightKeys[8] = "FEC_PAU";
+    } else if (SkyUI::prefsConfigSetup == 1) {
+        leftKeys[0] = "FEC_TAR"; leftKeys[1] = "FEC_USE"; leftKeys[2] = "FEC_CWR";
+        leftKeys[3] = "FEC_NA"; leftKeys[4] = "FEC_CWL"; leftKeys[5] = "FEC_NA";
+        leftKeys[6] = "FEC_MOV"; leftKeys[7] = "FEC_CR3"; leftKeys[8] = layout ? "FEC_TRP" : "FEC_CAM";
+
+        rightKeys[0] = "FEC_FWE"; rightKeys[1] = "FEC_NA"; rightKeys[2] = "FEC_JMP";
+        rightKeys[3] = "FEC_ENV";
+        rightKeys[4] = layout == 2 ? "FEC_DUW" : layout == 1 ? "FEC_ATT" : "FEC_FWE";
+        rightKeys[5] = layout ? "FEC_SWF" : "FEC_RN2"; rightKeys[6] = "FEC_MCA";
+        rightKeys[7] = "FEC_LB4"; rightKeys[8] = "FEC_PAU";
+    } else {
+        return;
+    }
+
+    CFont::SetOrientation(ALIGN_RIGHT);
+    for (i = 0; i < 9; ++i)
+        CFont::PrintString(x + ScaleX(Settings::controllerScreenLayout.labelColumnX.x), y + ScaleY(kSAControllerRowY[i]), GXTConfig::Get(leftKeys[i]));
+
+    CFont::SetOrientation(ALIGN_LEFT);
+    for (i = 0; i < 9; ++i)
+        CFont::PrintString(x + ScaleX(Settings::controllerScreenLayout.labelColumnX.y), y + ScaleY(kSAControllerRowY[i]), GXTConfig::Get(rightKeys[i]));
+}
+#else
+static constexpr ControllerScreenLabel kClassicSetup0Car[] = {
+    { CTRL_SLOT_SHL_L, "FEC_LOL" }, { CTRL_SLOT_L_TOP_CAR, "FEC_RSC" }, { CTRL_SLOT_L_MID, "FEC_VES" }, { CTRL_SLOT_L_LOW, "FEC_VES" },
+    { CTRL_SLOT_CENTER, "FEC_LB" }, { CTRL_SLOT_HORN, "FEC_HO3" }, { CTRL_SLOT_CAM, "FEC_CAM" }, { CTRL_SLOT_PAUSE, "FEC_PAU" },
+    { CTRL_SLOT_SHL_R, "FEC_LOR" }, { CTRL_SLOT_R_TOP, "FEC_HND" }, { CTRL_SLOT_BRAKE, "FEC_BRA" },
+    { CTRL_SLOT_R_Y1, "FEC_EXV" }, { CTRL_SLOT_R_Y2, "FEC_CAW" }, { CTRL_SLOT_R_Y3, "FEC_ACC" },
+    { CTRL_SLOT_R_Y4, "FEC_TUC" }, { CTRL_SLOT_R_Y5, "FEC_SMT" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup0Foot[] = {
+    { CTRL_SLOT_SHL_L, "FEC_CWL" }, { CTRL_SLOT_L_TOP_FOOT, "FEC_LOF" }, { CTRL_SLOT_L_MID, "FEC_MOV" }, { CTRL_SLOT_L_LOW, "FEC_MOV" },
+    { CTRL_SLOT_CAM, "FEC_CAM" }, { CTRL_SLOT_PAUSE, "FEC_PAU" }, { CTRL_SLOT_SHL_R, "FEC_CWR" },
+    { CTRL_SLOT_R_TOP, "FEC_TAR" }, { CTRL_SLOT_JUMP, "FEC_JUM" },
+    { CTRL_SLOT_R_Y1, "FEC_ENV" }, { CTRL_SLOT_R_Y2, "FEC_ATT" }, { CTRL_SLOT_R_Y3, "FEC_RUN" },
+    { CTRL_SLOT_R_Y4, "FEC_FPC" }, { CTRL_SLOT_R_Y5, "FEC_LB3" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup1Car[] = {
+    { CTRL_SLOT_SHL_L, "FEC_LOL" }, { CTRL_SLOT_L_TOP_CAR, "FEC_HRN" }, { CTRL_SLOT_L_MID, "FEC_CAM" }, { CTRL_SLOT_L_LOW, "FEC_VES" },
+    { CTRL_SLOT_CENTER, "FEC_LB" }, { CTRL_SLOT_HORN, "FEC_NA" }, { CTRL_SLOT_CAM, "FEC_RSC" }, { CTRL_SLOT_PAUSE, "FEC_PAU" },
+    { CTRL_SLOT_SHL_R, "FEC_LOR" }, { CTRL_SLOT_R_TOP, "FEC_HND" }, { CTRL_SLOT_BRAKE, "FEC_BRA" },
+    { CTRL_SLOT_R_Y1, "FEC_EXV" }, { CTRL_SLOT_R_Y2, "FEC_CAW" }, { CTRL_SLOT_R_Y3, "FEC_ACC" },
+    { CTRL_SLOT_R_Y4, "FEC_TUC" }, { CTRL_SLOT_R_Y5, "FEC_SMT" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup1Foot[] = {
+    { CTRL_SLOT_SHL_L, "FEC_CWL" }, { CTRL_SLOT_L_TOP_FOOT, "FEC_LOF" }, { CTRL_SLOT_L_MID, "FEC_CAM" }, { CTRL_SLOT_L_LOW, "FEC_MOV" },
+    { CTRL_SLOT_CAM, "FEC_NA" }, { CTRL_SLOT_PAUSE, "FEC_PAU" }, { CTRL_SLOT_SHL_R, "FEC_CWR" },
+    { CTRL_SLOT_R_TOP, "FEC_TAR" }, { CTRL_SLOT_JUMP, "FEC_JUM" },
+    { CTRL_SLOT_R_Y1, "FEC_ENV" }, { CTRL_SLOT_R_Y2, "FEC_ATT" }, { CTRL_SLOT_R_Y3, "FEC_RUN" },
+    { CTRL_SLOT_R_Y4, "FEC_FPC" }, { CTRL_SLOT_R_Y5, "FEC_LB3" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup2Car[] = {
+    { CTRL_SLOT_SHL_L, "FEC_LOL" }, { CTRL_SLOT_L_TOP_CAR, "FEC_EXV" }, { CTRL_SLOT_L_MID, "FEC_VES" }, { CTRL_SLOT_L_LOW, "FEC_VES" },
+    { CTRL_SLOT_CENTER, "FEC_LB" }, { CTRL_SLOT_HORN, "FEC_RS3" }, { CTRL_SLOT_CAM, "FEC_CAM" }, { CTRL_SLOT_PAUSE, "FEC_PAU" },
+    { CTRL_SLOT_SHL_R, "FEC_LOR" }, { CTRL_SLOT_R_TOP, "FEC_HRN" }, { CTRL_SLOT_BRAKE, "FEC_BRA" },
+    { CTRL_SLOT_R_Y1, "FEC_HND" }, { CTRL_SLOT_R_Y2, "FEC_CAW" }, { CTRL_SLOT_R_Y3, "FEC_ACC" },
+    { CTRL_SLOT_R_Y4, "FEC_TUC" }, { CTRL_SLOT_R_Y5, "FEC_SMT" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup2Foot[] = {
+    { CTRL_SLOT_SHL_L, "FEC_CWL" }, { CTRL_SLOT_L_TOP_FOOT, "FEC_ENV" }, { CTRL_SLOT_L_MID, "FEC_MOV" }, { CTRL_SLOT_L_LOW, "FEC_MOV" },
+    { CTRL_SLOT_CAM, "FEC_CAM" }, { CTRL_SLOT_PAUSE, "FEC_PAU" }, { CTRL_SLOT_SHL_R, "FEC_CWR" },
+    { CTRL_SLOT_R_TOP, "FEC_TAR" }, { CTRL_SLOT_JUMP, "FEC_JUM" },
+    { CTRL_SLOT_R_Y1, "FEC_LOF" }, { CTRL_SLOT_R_Y2, "FEC_RUN" }, { CTRL_SLOT_R_Y3, "FEC_ATT" },
+    { CTRL_SLOT_R_Y4, "FEC_FPC" }, { CTRL_SLOT_R_Y5, "FEC_LB3" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup3Car[] = {
+    { CTRL_SLOT_SHL_L, "FEC_LOL" }, { CTRL_SLOT_L_TOP_CAR, "FEC_HAB" }, { CTRL_SLOT_L_MID, "FEC_TUC" }, { CTRL_SLOT_L_LOW, "FEC_VES" },
+    { CTRL_SLOT_CENTER, "FEC_LB" }, { CTRL_SLOT_HORN, "FEC_HO3" }, { CTRL_SLOT_CAM, "FEC_CAM" }, { CTRL_SLOT_PAUSE, "FEC_PAU" },
+    { CTRL_SLOT_SHL_R, "FEC_LOR" }, { CTRL_SLOT_R_TOP, "FEC_CAW" }, { CTRL_SLOT_BRAKE, "FEC_SMT" },
+    { CTRL_SLOT_R_Y1, "FEC_EXV" }, { CTRL_SLOT_R_Y2, "FEC_RSC" }, { CTRL_SLOT_R_Y3, "FEC_NA" },
+    { CTRL_SLOT_R_Y4, "FEC_ACC" }, { CTRL_SLOT_R_Y5, "FEC_BRA" },
+};
+static constexpr ControllerScreenLabel kClassicSetup3Foot[] = {
+    { CTRL_SLOT_SHL_L, "FEC_CWL" }, { CTRL_SLOT_L_TOP_FOOT, "FEC_TAR" }, { CTRL_SLOT_L_MID, "FEC_NA" }, { CTRL_SLOT_L_LOW, "FEC_MOV" },
+    { CTRL_SLOT_CAM, "FEC_CAM" }, { CTRL_SLOT_PAUSE, "FEC_PAU" }, { CTRL_SLOT_SHL_R, "FEC_CWR" },
+    { CTRL_SLOT_R_TOP, "FEC_ATT" }, { CTRL_SLOT_JUMP, "FEC_JUM" },
+    { CTRL_SLOT_R_Y1, "FEC_ENV" }, { CTRL_SLOT_R_Y2, "FEC_LOF" }, { CTRL_SLOT_R_Y3, "FEC_RUN" },
+    { CTRL_SLOT_R_Y4, "FEC_FPC" }, { CTRL_SLOT_R_Y5, "FEC_LB3" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup4Car[] = {
+    { CTRL_SLOT_SHL_L, "FEC_BRA" }, { CTRL_SLOT_L_TOP_CAR, "FEC_CAW" }, { CTRL_SLOT_L_MID_RS, "FEC_RS" }, { CTRL_SLOT_L_LOW, "FEC_VES" },
+    { CTRL_SLOT_CAM_CENTER, "FEC_CRE" }, { CTRL_SLOT_CENTER, "FEC_NA" }, { CTRL_SLOT_HORN, "FEC_HO3" },
+    { CTRL_SLOT_PAUSE, "FEC_PAU" }, { CTRL_SLOT_SHL_R, "FEC_ACC" }, { CTRL_SLOT_R_TOP, "FEC_LOC" }, { CTRL_SLOT_JUMP, "FEC_NA" },
+    { CTRL_SLOT_R_Y1, "FEC_EXV" }, { CTRL_SLOT_R_Y2, "FEC_NA" }, { CTRL_SLOT_R_Y3, "FEC_HND" },
+    { CTRL_SLOT_R_Y4, "FEC_TUC" }, { CTRL_SLOT_R_Y5, "FEC_SMT" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+static constexpr ControllerScreenLabel kClassicSetup4Foot[] = {
+    { CTRL_SLOT_SHL_L, "FEC_TAR" }, { CTRL_SLOT_L_TOP_FOOT, "FEC_NA" }, { CTRL_SLOT_L_MID, "FEC_CWE" }, { CTRL_SLOT_L_LOW, "FEC_MOV" },
+    { CTRL_SLOT_CAM_CENTER, "FEC_CRE" }, { CTRL_SLOT_PAUSE, "FEC_PAU" }, { CTRL_SLOT_SHL_R, "FEC_ATT" },
+    { CTRL_SLOT_R_TOP, "FEC_CEN" }, { CTRL_SLOT_JUMP, "FEC_JUM" },
+    { CTRL_SLOT_R_Y1, "FEC_ENV" }, { CTRL_SLOT_R_Y2, "FEC_ATT" }, { CTRL_SLOT_R_Y3, "FEC_RUN" },
+    { CTRL_SLOT_R_Y4, "FEC_FPC" }, { CTRL_SLOT_R_Y5, "FEC_LB3" }, { CTRL_SLOT_R_Y6, "FEC_R3" },
+};
+
+static void DrawClassicControllerLabels(float x, float y, int setup, bool inCar, int& arrowIndex) {
+    const auto& cfg = Settings::controllerScreenLayout;
+    const ControllerScreenLabel* labels = nullptr;
+    size_t count = 0, i = 0;
+    float ox = 0.0f, oy = 0.0f;
+    eFontAlignment align = ALIGN_LEFT;
+
+    switch (setup * 2 + (inCar ? 0 : 1)) {
+        case 0: labels = kClassicSetup0Car;  count = ArrayCount(kClassicSetup0Car);  arrowIndex = 1; break;
+        case 1: labels = kClassicSetup0Foot; count = ArrayCount(kClassicSetup0Foot); arrowIndex = 0; break;
+        case 2: labels = kClassicSetup1Car;  count = ArrayCount(kClassicSetup1Car);  arrowIndex = 3; break;
+        case 3: labels = kClassicSetup1Foot; count = ArrayCount(kClassicSetup1Foot); arrowIndex = 2; break;
+        case 4: labels = kClassicSetup2Car;  count = ArrayCount(kClassicSetup2Car);  arrowIndex = 1; break;
+        case 5: labels = kClassicSetup2Foot; count = ArrayCount(kClassicSetup2Foot); arrowIndex = 0; break;
+        case 6: labels = kClassicSetup3Car;  count = ArrayCount(kClassicSetup3Car);  arrowIndex = 1; break;
+        case 7: labels = kClassicSetup3Foot; count = ArrayCount(kClassicSetup3Foot); arrowIndex = 0; break;
+        case 8: labels = kClassicSetup4Car;  count = ArrayCount(kClassicSetup4Car);  arrowIndex = 1; break;
+        case 9: labels = kClassicSetup4Foot; count = ArrayCount(kClassicSetup4Foot); arrowIndex = 0; break;
+        default: return;
+    }
+
+    for (i = 0; i < count; ++i) {
+        align = ALIGN_LEFT;
+        switch (labels[i].slot) {
+            case CTRL_SLOT_SHL_L: align = ALIGN_RIGHT; ox = -cfg.shoulderLabelOffset.x; oy = cfg.shoulderLabelOffset.y; break;
+            case CTRL_SLOT_SHL_R: align = ALIGN_LEFT; ox = cfg.shoulderLabelOffset.x; oy = cfg.shoulderLabelOffset.y; break;
+            case CTRL_SLOT_L_TOP_CAR: align = ALIGN_RIGHT; ox = cfg.labelColumnX.x; oy = -60.0f; break;
+            case CTRL_SLOT_L_TOP_FOOT: align = ALIGN_RIGHT; ox = cfg.labelColumnX.x; oy = -64.0f; break;
+            case CTRL_SLOT_L_MID_RS: align = ALIGN_RIGHT; ox = cfg.labelColumnX.x; oy = -30.0f; break;
+            case CTRL_SLOT_L_MID: align = ALIGN_RIGHT; ox = cfg.labelColumnX.x; oy = -24.0f; break;
+            case CTRL_SLOT_L_LOW: align = ALIGN_RIGHT; ox = cfg.labelColumnX.x; oy = 10.0f; break;
+            case CTRL_SLOT_CENTER: align = ALIGN_CENTER; ox = cfg.centerLabelOffset.x; oy = cfg.centerLabelOffset.y; break;
+            case CTRL_SLOT_HORN: align = ALIGN_LEFT; ox = cfg.hornLabelOffset.x; oy = cfg.hornLabelOffset.y; break;
+            case CTRL_SLOT_CAM: align = ALIGN_LEFT; ox = cfg.camLabelOffset.x; oy = cfg.camLabelOffset.y; break;
+            case CTRL_SLOT_CAM_CENTER: align = ALIGN_CENTER; ox = cfg.camLabelOffset.x; oy = cfg.camLabelOffset.y; break;
+            case CTRL_SLOT_PAUSE: align = ALIGN_LEFT; ox = cfg.pauseLabelOffset.x; oy = cfg.pauseLabelOffset.y; break;
+            case CTRL_SLOT_R_TOP: align = ALIGN_LEFT; ox = cfg.labelColumnX.y; oy = -64.0f; break;
+            case CTRL_SLOT_JUMP: align = ALIGN_RIGHT; ox = cfg.jumpLabelOffset.x; oy = cfg.jumpLabelOffset.y; break;
+            case CTRL_SLOT_BRAKE: align = ALIGN_RIGHT; ox = cfg.brakeLabelOffset.x; oy = cfg.brakeLabelOffset.y; break;
+            case CTRL_SLOT_R_Y1: align = ALIGN_LEFT; ox = cfg.labelColumnX.y; oy = -34.0f; break;
+            case CTRL_SLOT_R_Y2: align = ALIGN_LEFT; ox = cfg.labelColumnX.y; oy = -22.0f; break;
+            case CTRL_SLOT_R_Y3: align = ALIGN_LEFT; ox = cfg.labelColumnX.y; oy = -8.0f; break;
+            case CTRL_SLOT_R_Y4: align = ALIGN_LEFT; ox = cfg.labelColumnX.y; oy = 10.0f; break;
+            case CTRL_SLOT_R_Y5: align = ALIGN_LEFT; ox = cfg.labelColumnX.y; oy = 20.0f; break;
+            case CTRL_SLOT_R_Y6: align = ALIGN_LEFT; ox = cfg.labelColumnX.y; oy = 30.0f; break;
+        }
+        CFont::SetOrientation(align);
+        CFont::PrintString(x + ScaleX(ox), y + ScaleY(oy), GXTConfig::Get(labels[i].key));
+    }
 }
 #endif
 
@@ -101,8 +282,8 @@ void Renderer::DrawHeader(CMenuManager* _this) {
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha()));
         CFont::SetColor(CRGBA(219, 36, 38, SkyUI::GetAlpha()));
         CFont::SetFontStyle(2);
-        CFont::SetScale(ScaleX(1.0f), ScaleY(1.8f));
-        CFont::PrintString(ScaleX(26.0f + SkyUI::GetMenuOffsetX()), ScaleY(18.0f), UpperCase(GXTConfig::Get(SkyUI::tabs.at(SkyUI::currentTab).str)));
+        CFont::SetScale(ScaleX(Settings::headerLayout.scale.x), ScaleY(Settings::headerLayout.scale.y));
+        CFont::PrintString(ScaleX(Settings::headerLayout.position.x + SkyUI::GetMenuOffsetX()), ScaleY(Settings::headerLayout.position.y), UpperCase(GXTConfig::Get(SkyUI::tabs.at(SkyUI::currentTab).str)));
 #else
         CFont::SetPropOn();
         CFont::SetBackgroundOff();
@@ -115,12 +296,12 @@ void Renderer::DrawHeader(CMenuManager* _this) {
         CFont::SetFontStyle(2);
 
         if (_this->m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS) {
-            CFont::SetScale(ScaleX(0.8f), ScaleY(1.2f));
-            CFont::PrintString(SCREEN_WIDTH - ScaleX(44.0f + SkyUI::GetMenuOffsetX()), ScaleY(DEFAULT_SCREEN_HEIGHT - 74.0f), UpperCase(GXTConfig::Get(SkyUI::tabs.at(SkyUI::currentTab).str)));
+            CFont::SetScale(ScaleX(Settings::headerLayout.scale.x), ScaleY(Settings::headerLayout.scale.y));
+            CFont::PrintString(SCREEN_WIDTH - ScaleX(Settings::headerLayout.position.x + SkyUI::GetMenuOffsetX()), ScaleY(Settings::headerLayout.position.y), UpperCase(GXTConfig::Get(SkyUI::tabs.at(SkyUI::currentTab).str)));
         }
         else {
-            CFont::SetScale(ScaleX(0.8f), ScaleY(1.2f));
-            CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 44.0f + SkyUI::GetMenuOffsetX()), ScaleY(DEFAULT_SCREEN_HEIGHT - 74.0f), UpperCase(GXTConfig::Get(SkyUI::tabs.at(SkyUI::currentTab).str)));
+            CFont::SetScale(ScaleX(Settings::headerLayout.scale.x), ScaleY(Settings::headerLayout.scale.y));
+            CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::headerLayout.position.x + SkyUI::GetMenuOffsetX()), ScaleY(Settings::headerLayout.position.y), UpperCase(GXTConfig::Get(SkyUI::tabs.at(SkyUI::currentTab).str)));
         }
 #endif
 #elif defined(GTASA)
@@ -143,35 +324,35 @@ void Renderer::DrawHeader(CMenuManager* _this) {
             CFont::SetColor(CRGBA(172, 203, 241, SkyUI::GetAlpha()));
             CFont::SetFontStyle(FONT_GOTHIC);
             // Keep Gothic header proportions stable on ultrawide displays.
-            CFont::SetScale(ScaleY(skyMenuOptions.headerLayout.scaleX),
-                            ScaleY(skyMenuOptions.headerLayout.scaleY));
-            headerX = ScaleX(skyMenuOptions.headerLayout.positionX);
-            headerY = ScaleY(skyMenuOptions.headerLayout.positionY);
+            CFont::SetScale(ScaleY(Settings::headerLayout.scale.x),
+                            ScaleY(Settings::headerLayout.scale.y));
+            headerX = ScaleX(Settings::headerLayout.position.x);
+            headerY = ScaleY(Settings::headerLayout.position.y);
             // SKYUI_GALLERY_V57_HEADER: only the redefine page gets its own heading.
             // Gallery stays Gallery; Delete Photo remains inside its confirmation.
             headerText =
                 (NativePages::IsDeletePage(_this) || NativePages::IsCameraSuccessPage(_this) || NativePages::IsPhotoRemovedPage(_this))
                     ? NativePages::DeletePageText("FEP_QUI")
                     : (_this->m_nCurrentMenuPage == MENUPAGE_REDEFINE_CONTROLS
-                        ? "Redefine Controls"
+                        ? GXTConfig::Get("FEC_RED")
                         : GXTConfig::Get(aScreens[_this->m_nCurrentMenuPage].m_ScreenName));
 
             // SKYUI_V25_HEADER_RENDER
-            thickness = skyMenuOptions.headerLayout.outlineThickness;
-            spacing = ScaleX(skyMenuOptions.headerLayout.letterSpacing);
+            thickness = Settings::headerLayout.outlineThickness;
+            spacing = ScaleX(Settings::headerLayout.letterSpacing);
 
             if (!_this->m_bGameNotLoaded &&
-                skyMenuOptions.headerLayout.outlineEnabled && thickness > 0.0f) {
+                Settings::headerLayout.outlineEnabled && thickness > 0.0f) {
                 CFont::SetColor(CRGBA(0, 0, 0, SkyUI::GetAlpha()));
 
-                PrintHeaderTracked(headerX - thickness, headerY, headerText, spacing, skyMenuOptions.headerLayout.wordSpacing);
-                PrintHeaderTracked(headerX + thickness, headerY, headerText, spacing, skyMenuOptions.headerLayout.wordSpacing);
-                PrintHeaderTracked(headerX, headerY - thickness, headerText, spacing, skyMenuOptions.headerLayout.wordSpacing);
-                PrintHeaderTracked(headerX, headerY + thickness, headerText, spacing, skyMenuOptions.headerLayout.wordSpacing);
+                PrintHeaderTracked(headerX - thickness, headerY, headerText, spacing, Settings::headerLayout.wordSpacing);
+                PrintHeaderTracked(headerX + thickness, headerY, headerText, spacing, Settings::headerLayout.wordSpacing);
+                PrintHeaderTracked(headerX, headerY - thickness, headerText, spacing, Settings::headerLayout.wordSpacing);
+                PrintHeaderTracked(headerX, headerY + thickness, headerText, spacing, Settings::headerLayout.wordSpacing);
             }
 
             CFont::SetColor(CRGBA(172, 203, 241, SkyUI::GetAlpha()));
-            PrintHeaderTracked(headerX, headerY, headerText, spacing, skyMenuOptions.headerLayout.wordSpacing);
+            PrintHeaderTracked(headerX, headerY, headerText, spacing, Settings::headerLayout.wordSpacing);
         }
 #endif
     }
@@ -232,10 +413,10 @@ void Renderer::DrawStats(CMenuManager* _this) {
         CFont::SetProportional(true);
         CFont::SetDropShadowPosition(1);
         CFont::SetFontStyle(FONT_SUBTITLES);
-        CFont::SetScale(ScaleX(CONSOLE_MENU_SCALE_X * 0.9f), ScaleY(CONSOLE_MENU_SCALE_Y * 0.9f));
+        CFont::SetScale(ScaleX(CONSOLE_MENU_SCALE_X * Settings::statsLayout.scale), ScaleY(CONSOLE_MENU_SCALE_Y * Settings::statsLayout.scale));
 
-        spacing = 20.0f;
-        crimRaY = 64.0f;
+        spacing = Settings::statsLayout.rowSpacing;
+        crimRaY = Settings::statsLayout.crimRaY;
         startY = crimRaY + 24.0f;
         endY = DEFAULT_SCREEN_HEIGHT - (startY + (spacing * 2));
 
@@ -249,10 +430,10 @@ void Renderer::DrawStats(CMenuManager* _this) {
             CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha(255 * alpha)));
 
             CFont::SetOrientation(ALIGN_LEFT);
-            CFont::PrintString(ScaleXKeepCentered(40.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), gUString);
+            CFont::PrintString(ScaleXKeepCentered(Settings::statsLayout.marginX + SkyUI::GetMenuOffsetX()), ScaleY(y), gUString);
 
             CFont::SetOrientation(ALIGN_RIGHT);
-            CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 40.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), gUString2);
+            CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::statsLayout.marginX + SkyUI::GetMenuOffsetX()), ScaleY(y), gUString2);
         }
 
         CFont::SetColor(CRGBA(225, 225, 225, SkyUI::GetAlpha(255)));
@@ -263,10 +444,10 @@ void Renderer::DrawStats(CMenuManager* _this) {
 #endif
 
         CFont::SetOrientation(ALIGN_LEFT);
-        CFont::PrintString(ScaleXKeepCentered(40.0f + SkyUI::GetMenuOffsetX()), ScaleY(crimRaY), TheText.Get("CRIMRA"));
+        CFont::PrintString(ScaleXKeepCentered(Settings::statsLayout.marginX + SkyUI::GetMenuOffsetX()), ScaleY(crimRaY), TheText.Get("CRIMRA"));
 
         CFont::SetOrientation(ALIGN_RIGHT);
-        CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 40.0f + SkyUI::GetMenuOffsetX()), ScaleY(crimRaY), plugin::FormatStatic(L"%ls (%d)", CStats::FindCriminalRatingString(), CStats::FindCriminalRatingNumber()));
+        CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::statsLayout.marginX + SkyUI::GetMenuOffsetX()), ScaleY(crimRaY), plugin::FormatStatic(L"%ls (%d)", CStats::FindCriminalRatingString(), CStats::FindCriminalRatingNumber()));
     }
 
 #endif
@@ -281,26 +462,21 @@ void Renderer::DrawControllerScreen(CMenuManager* _this) {
 
         CFont::SetOrientation(ALIGN_LEFT);
         CFont::SetFontStyle(FONT_SUBTITLES);
-        CFont::SetScale(ScaleX(0.30f), ScaleY(0.62f));
+        CFont::SetScale(ScaleX(Settings::controllerScreenLayout.hintScale.x), ScaleY(Settings::controllerScreenLayout.hintScale.y));
         CFont::SetColor(CRGBA(225, 225, 225, SkyUI::GetAlpha()));
-        if (skyMenuOptions.showGInputHint) SkyUI::PrintPlain(ScaleXKeepCentered(40.0f), ScaleY(364.0f), Input::ShowControllerPrompts() ?
+        if (Settings::ui.showGInputHint) Renderer::PrintPlain(ScaleXKeepCentered(Settings::controllerScreenLayout.hintPos.x), ScaleY(Settings::controllerScreenLayout.hintPos.y), Input::ShowControllerPrompts() ?
             "Back/Select: Controller settings" : "F6 / click here: Controller settings");
 
         #ifdef GTASA
-        x = ScaleXKeepCentered(320.0f);
+        x = ScaleXKeepCentered(Settings::controllerScreenLayout.diagramPos.x);
         // V276: Reserve room above the diagram for the fourth settings row.
-        y = ScaleY(292.0f);
-        halfw = ScaleX(104.0f);
-        halfh = ScaleY(100.0f);
+        y = ScaleY(Settings::controllerScreenLayout.diagramPos.y);
 #else
-        x = ScaleXKeepCentered(288.0f + SkyUI::GetMenuOffsetX());
-        y = ScaleY(188.0f);
-        halfw = ScaleX(236.0f / 2.0f);
-        halfh = ScaleY(188.0f / 2.0f);
+        x = ScaleXKeepCentered(Settings::controllerScreenLayout.diagramPos.x + SkyUI::GetMenuOffsetX());
+        y = ScaleY(Settings::controllerScreenLayout.diagramPos.y);
 #endif
-#ifdef GTAVC
-        y += ScaleY(90.0f);
-#endif
+        halfw = ScaleX(Settings::controllerScreenLayout.diagramHalfSize.x);
+        halfh = ScaleY(Settings::controllerScreenLayout.diagramHalfSize.y);
 
 #ifndef GTASA
         if (ImgLoader::feController.m_pTexture)
@@ -358,383 +534,9 @@ void Renderer::DrawControllerScreen(CMenuManager* _this) {
 
 
 #ifdef GTASA
-        switch (SkyUI::prefsConfigSetup) {
-            case 0:
-                if (SkyUI::prefsDisplayOnFootInCar) {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-92.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_LL" : "FEC_RL"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_CAW"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-54.0f), GXTConfig::Get("FEC_TSK"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-38.0f), GXTConfig::Get("FEC_RSC"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_NA"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-4.0f), GXTConfig::Get("FEC_RSP"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_VES"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(22.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_HOR" : "FEC_HOV"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_CAM"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-92.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_LL" : "FEC_RR"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_HAB"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-54.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_BRA" : "FEC_REV"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-38.0f), GXTConfig::Get("FEC_EXV"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-22.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_FWE" : "FEC_ALW"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-4.0f), GXTConfig::Get(SkyUI::configLayout == 2 ? "FEC_THR" : SkyUI::configLayout == 1 ? "FEC_HCA" : "FEC_ACC"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(10.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_TUC": "FEC_MCA"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(22.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_SM3" : "FEC_GER"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                }
-                else {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-92.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_CWL" : "FEC_ZSO"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_FWT"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-54.0f), GXTConfig::Get("FEC_TKP"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-38.0f), GXTConfig::Get("FEC_GAM"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_TKN"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-4.0f), GXTConfig::Get("FEC_GPM"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(10.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_MOV" : "FEC_STR"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(22.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_CR3" : "FEC_DK3"));
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_CAM"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-92.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_CWR" : "FEC_ZSI"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_TAR"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-54.0f), GXTConfig::Get("FEC_JMP"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-38.0f), GXTConfig::Get(SkyUI::configLayout == 2 ? "FEC_ENV" : SkyUI::configLayout == 1 ? "FEC_PKU" : "FEC_USE"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-22.0f), GXTConfig::Get(SkyUI::configLayout == 2 ? "FEC_DUW" : SkyUI::configLayout == 1 ? "FEC_ATT" : "FEC_FWE"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-4.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_SWF" : "FEC_RN2"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(10.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_MCA" : "FEC_MSC"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(22.0f), GXTConfig::Get("FEC_LB4"));
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                }
-                break;
-            case 1:
-                if (SkyUI::prefsDisplayOnFootInCar) {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-92.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_BRA" : "FEC_REV"));  // l2
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_LL")); // l1
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-54.0f), GXTConfig::Get("FEC_TSK")); // dpad right
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-38.0f), GXTConfig::Get("FEC_RSC")); // up
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_NA"));  // left
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-4.0f), GXTConfig::Get("FEC_RSP"));  // down
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_VES"));  // stick
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(22.0f), GXTConfig::Get("FEC_HOV"));  // l3
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(44.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_TRP" : "FEC_CAM"));   // select
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-92.0f), GXTConfig::Get("FEC_ACC"));   // r2
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_LR"));  // r1
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-54.0f), GXTConfig::Get("FEC_NA"));  // square
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-38.0f), GXTConfig::Get("FEC_EXV"));  // triangle
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_ALW"));  // circle
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-4.0f), GXTConfig::Get("FEC_HCA"));   // cr
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MCA"));   // stick
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(22.0f), GXTConfig::Get("FEC_GER"));   // r3
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));   // start
-                }
-                else {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-92.0f), GXTConfig::Get("FEC_TAR"));  // l2
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_USE"));  // l1
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-54.0f), GXTConfig::Get("FEC_CWR"));  // dpad right
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-38.0f), GXTConfig::Get("FEC_NA"));  // up
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_CWL"));  // left
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(-4.0f), GXTConfig::Get("FEC_NA"));   // down
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MOV"));   // stick
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(22.0f), GXTConfig::Get("FEC_CR3"));   // l3
-                    CFont::PrintString(x + ScaleX(-138.0f), y + ScaleY(44.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_TRP" : "FEC_CAM"));   // select
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-92.0f), GXTConfig::Get("FEC_FWE"));   // r2
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-80.0f), GXTConfig::Get("FEC_NA"));   // r1
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-54.0f), GXTConfig::Get("FEC_JMP"));   // square
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-38.0f), GXTConfig::Get("FEC_ENV"));   // triangle
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-22.0f), GXTConfig::Get(SkyUI::configLayout == 2 ? "FEC_DUW" : SkyUI::configLayout == 1 ? "FEC_ATT" : "FEC_FWE")); // circle
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(-4.0f), GXTConfig::Get(SkyUI::configLayout ? "FEC_SWF" : "FEC_RN2")); // cross
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MCA"));    // stick
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(22.0f), GXTConfig::Get("FEC_LB4"));    // r3
-                    CFont::PrintString(x + ScaleX(138.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));    // start
-                }
-                break;
-        }
+        DrawSAControllerColumns(x, y);
 #else
-        switch (SkyUI::prefsConfigSetup) {
-            case 0:
-                if (SkyUI::prefsDisplayOnFootInCar) {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOL"));
-
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-60.0f), GXTConfig::Get("FEC_RSC"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_VES"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_VES"));
-
-                    CFont::SetOrientation(ALIGN_CENTER);
-                    CFont::PrintString(x + ScaleX(0.0f), y + ScaleY(-100.0f), GXTConfig::Get("FEC_LB"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-32.0f), y + ScaleY(80.0f), GXTConfig::Get("FEC_HO3"));
-
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_HND"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(40.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_BRA"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_EXV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_CAW"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_ACC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_TUC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_SMT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 1;
-                }
-                else {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWL"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_LOF"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_MOV"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MOV"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_TAR"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(26.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_JUM"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_ENV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_ATT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_RUN"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_FPC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_LB3"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 0;
-                }
-                break;
-            case 1:
-                if (SkyUI::prefsDisplayOnFootInCar) {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOL"));
-
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-60.0f), GXTConfig::Get("FEC_HRN"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_VES"));
-
-                    CFont::SetOrientation(ALIGN_CENTER);
-                    CFont::PrintString(x + ScaleX(0.0f), y + ScaleY(-100.0f), GXTConfig::Get("FEC_LB"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-32.0f), y + ScaleY(80.0f), GXTConfig::Get("FEC_NA"));
-
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_RSC"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_HND"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(40.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_BRA"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_EXV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_CAW"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_ACC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_TUC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_SMT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 3;
-                }
-                else {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWL"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_LOF"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MOV"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_NA"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_TAR"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(26.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_JUM"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_ENV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_ATT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_RUN"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_FPC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_LB3"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 2;
-                }
-                break;
-            case 2:
-                if (SkyUI::prefsDisplayOnFootInCar) {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOL"));
-
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-60.0f), GXTConfig::Get("FEC_EXV"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_VES"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_VES"));
-
-                    CFont::SetOrientation(ALIGN_CENTER);
-                    CFont::PrintString(x + ScaleX(0.0f), y + ScaleY(-100.0f), GXTConfig::Get("FEC_LB"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-32.0f), y + ScaleY(80.0f), GXTConfig::Get("FEC_RS3"));
-
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_HRN"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(40.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_BRA"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_HND"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_CAW"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_ACC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_TUC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_SMT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 1;
-                }
-                else {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWL"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_ENV"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_MOV"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MOV"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_TAR"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(26.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_JUM"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_LOF"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_RUN"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_ATT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_FPC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_LB3"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 0;
-                }
-                break;
-            case 3:
-                if (SkyUI::prefsDisplayOnFootInCar) {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOL"));
-
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-60.0f), GXTConfig::Get("FEC_HAB"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_TUC"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_VES"));
-
-                    CFont::SetOrientation(ALIGN_CENTER);
-                    CFont::PrintString(x + ScaleX(0.0f), y + ScaleY(-100.0f), GXTConfig::Get("FEC_LB"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-32.0f), y + ScaleY(80.0f), GXTConfig::Get("FEC_HO3"));
-
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_LOR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_CAW"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(40.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_SMT"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_EXV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_RSC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_NA"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_ACC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_BRA"));
-
-                    arrowIndex = 1;
-                }
-                else {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWL"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_TAR"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_NA"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MOV"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CAM"));
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_CWR"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_ATT"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(26.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_JUM"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_ENV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_LOF"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_RUN"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_FPC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_LB3"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 0;
-                }
-                break;
-            case 4:
-                if (SkyUI::prefsDisplayOnFootInCar) {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_BRA"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-60.0f), GXTConfig::Get("FEC_CAW"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-30.0f), GXTConfig::Get("FEC_RS"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_VES"));
-
-                    CFont::SetOrientation(ALIGN_CENTER);
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CRE"));
-                    CFont::PrintString(x + ScaleX(0.0f), y + ScaleY(-100.0f), GXTConfig::Get("FEC_NA"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(-32.0f), y + ScaleY(80.0f), GXTConfig::Get("FEC_HO3"));
-
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_ACC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_LOC"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(26.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_NA"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_EXV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_NA"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_HND"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_TUC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_SMT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 1;
-                }
-                else {
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(-68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_TAR"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_NA"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(-24.0f), GXTConfig::Get("FEC_CWE"));
-                    CFont::PrintString(x + ScaleX(-122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_MOV"));
-
-                    CFont::SetOrientation(ALIGN_CENTER);
-                    CFont::PrintString(x + ScaleX(-14.0f), y + ScaleY(58.0f), GXTConfig::Get("FEC_CRE"));
-
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(14.0f), y + ScaleY(44.0f), GXTConfig::Get("FEC_PAU"));
-                    CFont::PrintString(x + ScaleX(68.0f), y + ScaleY(-108.0f), GXTConfig::Get("FEC_ATT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-64.0f), GXTConfig::Get("FEC_CEN"));
-                    CFont::SetOrientation(ALIGN_RIGHT);
-                    CFont::PrintString(x + ScaleX(26.0f), y + ScaleY(-74.0f), GXTConfig::Get("FEC_JUM"));
-                    CFont::SetOrientation(ALIGN_LEFT);
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-34.0f), GXTConfig::Get("FEC_ENV"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-22.0f), GXTConfig::Get("FEC_ATT"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(-8.0f), GXTConfig::Get("FEC_RUN"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(10.0f), GXTConfig::Get("FEC_FPC"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(20.0f), GXTConfig::Get("FEC_LB3"));
-                    CFont::PrintString(x + ScaleX(122.0f), y + ScaleY(30.0f), GXTConfig::Get("FEC_R3"));
-
-                    arrowIndex = 0;
-                }
-                break;
-        }
+        DrawClassicControllerLabels(x, y, SkyUI::prefsConfigSetup, SkyUI::prefsDisplayOnFootInCar, arrowIndex);
 #endif
     }
 
@@ -887,18 +689,18 @@ void Renderer::DrawBack(CMenuManager* _this) {
 #ifdef GTA3
         // Radio icons
         if (_this->m_nCurrentMenuPage == MENUPAGE_SOUND_SETTINGS) {
-            start = ScaleXKeepCentered(144.0f + SkyUI::GetMenuOffsetX());
+            start = ScaleXKeepCentered(Settings::radioLayout.startPos.x + SkyUI::GetMenuOffsetX());
             x = start;
-            y = ScaleY(218.0f);
-            scale = ScaleY(70.0);
-            scaling = scale + ScaleX(2.0f);
+            y = ScaleY(Settings::radioLayout.startPos.y);
+            scale = ScaleY(Settings::radioLayout.iconSize);
+            scaling = scale + ScaleX(Settings::radioLayout.iconGap);
             mp3 = DMAudio.IsMP3RadioChannelAvailable();
 
             for (radioIdx = 0; radioIdx < 10; radioIdx++) {
                 if (radioIdx == 9 && !mp3)
                     break;
 
-                SkyUI::DrawRadioIcon(_this, radioIdx, x, y, scale);
+                Renderer::DrawRadioIcon(_this, radioIdx, x, y, scale);
                 x += scaling;
 
                 if (radioIdx == 4) {
@@ -971,19 +773,19 @@ void Renderer::DrawBack(CMenuManager* _this) {
 
             switch (action) {
             case MENUACTION_BRIGHTNESS:
-                SkyUI::DrawSlider(_this, x, ScaleY(92.0f), _this->m_nPrefsBrightness / 512.0f, action);
+                Renderer::DrawSlider(_this, x, ScaleY(92.0f), _this->m_nPrefsBrightness / 512.0f, action);
                 break;
             case MENUACTION_DRAWDIST:
-                SkyUI::DrawSlider(_this, x, ScaleY(92.0f + 22.0f), (_this->m_fPrefsLOD - 0.8f) * 1.0f, action);
+                Renderer::DrawSlider(_this, x, ScaleY(92.0f + 22.0f), (_this->m_fPrefsLOD - 0.8f) * 1.0f, action);
                 break;
             case MENUACTION_MUSICVOLUME:
-                SkyUI::DrawSlider(_this, x, ScaleY(92.0f), _this->m_nPrefsMusicVolume / 128.0f, action);
+                Renderer::DrawSlider(_this, x, ScaleY(92.0f), _this->m_nPrefsMusicVolume / 128.0f, action);
                 break;
             case MENUACTION_SFXVOLUME:
-                SkyUI::DrawSlider(_this, x, ScaleY(92.0f + 22.0f), _this->m_nPrefsSfxVolume / 128.0f,  action);
+                Renderer::DrawSlider(_this, x, ScaleY(92.0f + 22.0f), _this->m_nPrefsSfxVolume / 128.0f,  action);
                 break;
             case MENUACTION_MOUSESENS:
-                SkyUI::DrawSlider(_this, x, ScaleY(92.0f), TheCamera.m_fMouseAccelHorzntal * 200.0f, action);
+                Renderer::DrawSlider(_this, x, ScaleY(92.0f), TheCamera.m_fMouseAccelHorzntal * 200.0f, action);
                 break;
             }
 #elif defined(GTAVC)
@@ -991,25 +793,25 @@ void Renderer::DrawBack(CMenuManager* _this) {
 
             switch (action) {
             case MENUACTION_BRIGHTNESS:
-                SkyUI::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsBrightness / 384.0f, action);
+                Renderer::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsBrightness / 384.0f, action);
                 break;
             case MENUACTION_DRAWDIST:
-                SkyUI::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), (_this->m_fPrefsLOD - 0.925f) / 0.875f, action);
+                Renderer::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), (_this->m_fPrefsLOD - 0.925f) / 0.875f, action);
                 break;
             case MENUACTION_MUSICVOLUME:
-                SkyUI::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsMusicVolume / 64.0f, action);
+                Renderer::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsMusicVolume / 64.0f, action);
                 break;
             case MENUACTION_SFXVOLUME:
-                SkyUI::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsSfxVolume / 64.0f, action);
+                Renderer::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsSfxVolume / 64.0f, action);
                 break;
             case MENUACTION_MOUSESENS:
-                SkyUI::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), TheCamera.m_fMouseAccelHorzntal * 200.0f, action);
+                Renderer::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), TheCamera.m_fMouseAccelHorzntal * 200.0f, action);
                 break;
 
 #ifdef GTAVC
             case MENUACTION_MP3VOLUMEBOOST:
                 if (_this->m_nPrefsAudio3DProviderIndex != -3 && DMAudio.IsMP3RadioChannelAvailable())
-                    SkyUI::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsMP3BoostVolume / 64.0f, action);
+                    Renderer::DrawSlider(_this, ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 196.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), _this->m_nPrefsMP3BoostVolume / 64.0f, action);
                 break;
 #endif
             }
@@ -1099,7 +901,7 @@ float Renderer::GetSkyTabTrackedWidth(const plugin::char_t* str, float letterSpa
         }
 
         if (glyphCount > 1)
-            width += ScaleX(letterSpacing - SKY_TAB_TRACKING * skyMenuOptions.tabScale) *
+            width += ScaleX(letterSpacing - Settings::tabLayout.tracking * Settings::ui.tabScale) *
                      static_cast<float>(glyphCount - 1);
 
         return width;
@@ -1121,7 +923,7 @@ void Renderer::PrintSkyTabTracked(
         if (!str)
             return;
 
-        tracking = ScaleX(SKY_TAB_TRACKING * skyMenuOptions.tabScale - letterSpacing);
+        tracking = ScaleX(Settings::tabLayout.tracking * Settings::ui.tabScale - letterSpacing);
 
         for (p = reinterpret_cast<const unsigned char*>(str); *p; ++p) {
             glyph = GetSkyTabGlyph(*p);
@@ -1144,7 +946,7 @@ float Renderer::GetTotalTabsWidth(CMenuManager* _this, int32_t start) {
         const plugin::char_t* tabText = nullptr;
 #endif
 
-        spacing = ScaleX(TABS_SPACING);
+        spacing = ScaleX(Settings::tabLayout.spacing);
         w = -spacing;
 
         for (i = start; i < SkyUI::tabs.size(); i++) {
@@ -1178,7 +980,7 @@ float Renderer::GetSkyTabHoverProgress(int32_t tab, bool hovered) {
         if (tab < 0 || tab >= 64)
             return 0.0f;
 
-        if (!skyMenuOptions.menuTabScaleEnabled) {
+        if (!Settings::tabLayout.hoverScaleEnabled) {
             progress[tab] = 0.0f;
             lastTick[tab] = 0;
             return 0.0f;
@@ -1206,7 +1008,7 @@ void Renderer::DrawSATabVisual(int32_t tab, float x, float y, float strWidth, co
         const bool browsingTabs = (SkyUI::currentInput == SkyUI::INPUT_TAB);
         const bool tabKeyboardHover = selectedTab && browsingTabs;
         const bool tabHovered = mouseHover || tabKeyboardHover;
-        CRGBA c(215, 146, 24, SkyUI::GetAlpha());
+        CRGBA c(Settings::tabLayout.normalColor.r, Settings::tabLayout.normalColor.g, Settings::tabLayout.normalColor.b, SkyUI::GetAlpha());
         float tabHoverProgress = 0.0f, scaleFactorX = 1.0f, scaleFactorY = 1.0f;
         float baseScaleX = 0.0f, baseScaleY = 0.0f, animatedX = 0.0f;
 
@@ -1215,17 +1017,17 @@ void Renderer::DrawSATabVisual(int32_t tab, float x, float y, float strWidth, co
         // Keyboard/controller focus: white.
         // Mouse hover: pale yellow.
         if (tabKeyboardHover || selectedTab) {
-            c = CRGBA(255, 255, 255, SkyUI::GetAlpha());
+            c = CRGBA(Settings::tabLayout.selectedColor.r, Settings::tabLayout.selectedColor.g, Settings::tabLayout.selectedColor.b, SkyUI::GetAlpha());
         } else if (mouseHover) {
-            c = CRGBA(226, 192, 99, SkyUI::GetAlpha());
+            c = CRGBA(Settings::tabLayout.hoverColor.r, Settings::tabLayout.hoverColor.g, Settings::tabLayout.hoverColor.b, SkyUI::GetAlpha());
         }
         CFont::SetColor(c);
 
         tabHoverProgress = GetSkyTabHoverProgress(tab, tabHovered);
-        scaleFactorX = 1.0f + (skyMenuOptions.menuTabHoverScaleX - 1.0f) * tabHoverProgress;
-        scaleFactorY = 1.0f + (skyMenuOptions.menuTabHoverScaleY - 1.0f) * tabHoverProgress;
-        baseScaleX = ScaleY(0.5f * skyMenuOptions.tabScale);
-        baseScaleY = ScaleY(1.0f * skyMenuOptions.tabScale);
+        scaleFactorX = 1.0f + (Settings::tabLayout.hoverScale.x - 1.0f) * tabHoverProgress;
+        scaleFactorY = 1.0f + (Settings::tabLayout.hoverScale.y - 1.0f) * tabHoverProgress;
+        baseScaleX = ScaleY(Settings::tabLayout.scale.x * Settings::ui.tabScale);
+        baseScaleY = ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale);
 
         CFont::SetScale(baseScaleX * scaleFactorX, baseScaleY * scaleFactorY);
         CFont::SetScaleForCurrentlanguage(baseScaleX * scaleFactorX, baseScaleY * scaleFactorY);
@@ -1251,19 +1053,9 @@ void Renderer::DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, cons
 
         x += ScaleX(SkyUI::GetMenuOffsetX());
 
-//#if SKYUI_GTA3_MAP
-//        if (SkyUI::menuMap) {
-//            if (i == SkyUI::TAB_MAP) {
-//                wchar_t* strBuff = LowerCase((wchar_t*)str);
-//                strBuff[0] = GetUpperCase(str[0]);
-//                str = strBuff;
-//            }
-//        }
-//#endif
-
 #ifdef GTAVC
         if (i == SkyUI::currentTab && SkyUI::currentInput == SkyUI::INPUT_TAB)
-            SkyUI::UpdateItemPoly(_this, x + strWidth / 2, y + ScaleY(10.0f), ScaleX(4.0f) + strWidth / 2, ScaleY(10.0f));
+            Renderer::UpdateItemPoly(_this, x + strWidth / 2, y + ScaleY(10.0f), ScaleX(4.0f) + strWidth / 2, ScaleY(10.0f));
 #endif
 
         RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERNEAREST);
@@ -1275,13 +1067,9 @@ void Renderer::DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, cons
         rect.bottom = rect.top + ScaleY(36.5f);
 
 #ifdef GTA3
-#if SKYUI_IS_LCS
-        c = CRGBA(210, 150, 25, SkyUI::GetAlpha());
-#else
-        c = CRGBA(0, 0, 0, SkyUI::GetAlpha());
-#endif
+        c = CRGBA(Settings::tabLayout.normalColor.r, Settings::tabLayout.normalColor.g, Settings::tabLayout.normalColor.b, SkyUI::GetAlpha());
 #elif defined(GTAVC)
-        c = CRGBA(225, 225, 225, SkyUI::GetAlpha());
+        c = CRGBA(Settings::tabLayout.normalColor.r, Settings::tabLayout.normalColor.g, Settings::tabLayout.normalColor.b, SkyUI::GetAlpha());
 #elif defined(GTASA)
         c = HudColour.GetRGB(HUD_COLOUR_ORANGE, SkyUI::GetAlpha());
 #endif
@@ -1323,7 +1111,7 @@ void Renderer::DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, cons
 
 #if SKYUI_IS_LCS
             if (SkyUI::currentTab == i)
-                c = CRGBA(219, 36, 38, SkyUI::GetAlpha());
+                c = CRGBA(Settings::tabLayout.selectedColor.r, Settings::tabLayout.selectedColor.g, Settings::tabLayout.selectedColor.b, SkyUI::GetAlpha());
 #endif
 
 #ifdef GTASA
@@ -1332,10 +1120,8 @@ void Renderer::DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, cons
 #endif
 
             if (hover && SkyUI::currentTab != i) {
-#ifdef GTA3
-                c = CRGBA(205, 205, 205, SkyUI::GetAlpha());
-#elif defined(GTAVC)
-                c = CRGBA(25, 130, 70, SkyUI::GetAlpha());
+#if defined(GTA3) || defined(GTAVC)
+                c = CRGBA(Settings::tabLayout.hoverColor.r, Settings::tabLayout.hoverColor.g, Settings::tabLayout.hoverColor.b, SkyUI::GetAlpha());
 #elif defined(GTASA)
                 // No separate hover color for GTA SA.
 #endif
@@ -1356,7 +1142,7 @@ void Renderer::DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, cons
                     if (NativePages::IsDeletePage(_this) || NativePages::IsCameraSuccessPage(_this) || NativePages::IsPhotoRemovedPage(_this)) {
                         // SKYUI_CAMERA_NATIVE_SUCCESS_V203: footer SkyUI::tabs may navigate.
                         if (NativePages::IsCameraSuccessPage(_this)) {
-                            ResetCameraPreviewState();
+                            Gallery::ResetCameraPreviewState();
                         }
                         MenuNav::EnterTab(_this, i, true);
                     } else
@@ -1377,7 +1163,7 @@ void Renderer::DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, cons
             ) {
 #if defined(GTASA)
                 if (NativePages::IsCameraSuccessPage(_this)) {
-                    ResetCameraPreviewState();
+                    Gallery::ResetCameraPreviewState();
                 }
 #endif
                 MenuNav::EnterTab(_this, i, true);
@@ -1479,7 +1265,7 @@ void Renderer::DrawFront(CMenuManager* _this) {
         // SKYUI_CONTROLS_HELPER_STAGE1_V1
         // Native SA draws Foot/Vehicle binding tables; SkyUI only adds prompts.
         if (_this->m_nCurrentMenuPage == MENUPAGE_KEYBOARD_CONTROLS) {
-            if (skyMenuOptions.controlsHelperEnabled && SkyUI::currentInput == SkyUI::INPUT_STANDARD)
+            if (Settings::controller.helperEnabled && SkyUI::currentInput == SkyUI::INPUT_STANDARD)
                 HelpPrompts::DisplayHelpPrompts(_this);
             return;
         }
@@ -1552,20 +1338,20 @@ void Renderer::DrawFront(CMenuManager* _this) {
         CFont::SetCentreOff();
         CFont::SetRightJustifyOff();
         CFont::SetFontStyle(0);
-        CFont::SetScale(ScaleX(0.28f * skyMenuOptions.tabScale), ScaleY(0.54f * skyMenuOptions.tabScale));
+        CFont::SetScale(ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale), ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale));
 #elif SKYUI_IS_LCS
         CFont::SetDropShadowPosition(2);
         CFont::SetRightJustifyOff();
         CFont::SetCentreOff();
         CFont::SetFontStyle(2);
-        CFont::SetScale(ScaleX(0.5f * skyMenuOptions.tabScale), ScaleY(1.0f * skyMenuOptions.tabScale));
+        CFont::SetScale(ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale), ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale));
 
         switch (_this->m_nPrefsLanguage) {
             case 1:
             case 2:
             case 3:
             case 4:
-                CFont::SetScale(ScaleX(0.5f * skyMenuOptions.tabScale) * 0.8f, ScaleY(1.0f * skyMenuOptions.tabScale));
+                CFont::SetScale(ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale) * 0.8f, ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale));
                 break;
         }
 #elif defined(GTAVC)
@@ -1573,14 +1359,14 @@ void Renderer::DrawFront(CMenuManager* _this) {
         CFont::SetRightJustifyOff();
         CFont::SetCentreOff();
         CFont::SetFontStyle(2);
-        CFont::SetScale(ScaleX(0.64f * skyMenuOptions.tabScale), ScaleY(1.0f * skyMenuOptions.tabScale));
+        CFont::SetScale(ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale), ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale));
 
         switch (_this->m_nPrefsLanguage) {
             case 1:
             case 2:
             case 3:
             case 4:
-                CFont::SetScale(ScaleX(0.64f * skyMenuOptions.tabScale) * 0.8f, ScaleY(1.0f * skyMenuOptions.tabScale));
+                CFont::SetScale(ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale) * 0.8f, ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale));
                 break;
         }
 #elif defined(GTASA)
@@ -1591,8 +1377,8 @@ void Renderer::DrawFront(CMenuManager* _this) {
 
         // SKYUI_V268_UNIFIED_SCALE_PHASE1
         // Same aspect-preserving font proportions on ALL SA menu SkyUI::tabs.
-        skyTabFontX = ScaleY(0.5f * skyMenuOptions.tabScale);
-        skyTabFontY = ScaleY(1.0f * skyMenuOptions.tabScale);
+        skyTabFontX = ScaleY(Settings::tabLayout.scale.x * Settings::ui.tabScale);
+        skyTabFontY = ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale);
 
         CFont::SetScale(skyTabFontX, skyTabFontY);
         CFont::SetScaleForCurrentlanguage(
@@ -1613,16 +1399,16 @@ void Renderer::DrawFront(CMenuManager* _this) {
                 : ((saVisibleTabCount <= 5) ? 3 : 5); // SKYUI_V253_OG_PAUSE_ROWS
 
         saSecondRowCount = saVisibleTabCount - saFirstRowCount;
-        saFirstRowWidth = GetSaRowWidth(_this, 0, saFirstRowCount);
+        saFirstRowWidth = GetSARowWidth(_this, 0, saFirstRowCount);
         saSecondRowWidth = saSecondRowCount > 0
-            ? GetSaRowWidth(_this, saFirstRowCount, saSecondRowCount)
+            ? GetSARowWidth(_this, saFirstRowCount, saSecondRowCount)
             : 0.0f;
 
         totalWidth = saFirstRowWidth;
         startX = (SCREEN_WIDTH - totalWidth) / 2.0f;
         currentX = startX;
-        spacing = ScaleY(TABS_SPACING); // SKYUI_V290
-        y = ScaleY((SkyUI::skyOgTab && _this->m_bGameNotLoaded) ? 421.0f : 410.0f); // SKYUI_V255_INITIAL_TAB_Y
+        spacing = ScaleY(Settings::tabLayout.spacing); // SKYUI_V290
+        y = ScaleY((SkyUI::skyOgTab && _this->m_bGameNotLoaded) ? Settings::tabLayout.initialRow1Y : Settings::tabLayout.row1Y); // SKYUI_V255_INITIAL_TAB_Y
 
 #elif defined(GTAVC)
         widestRow = GetTotalTabsWidth(_this, 0);
@@ -1637,30 +1423,30 @@ void Renderer::DrawFront(CMenuManager* _this) {
             }
         }
 
-        reservedSpacing = ScaleX(TABS_SPACING * 3.0f);
-        rowRoom = ScaleX(560.0f);
+        reservedSpacing = ScaleX(Settings::tabLayout.spacing * 3.0f);
+        rowRoom = ScaleX(Settings::tabLayout.maxRowWidth);
 
         if (widestRow > rowRoom && widestRow > reservedSpacing) {
             CFont::SetScale(
-                ScaleX(0.64f * skyMenuOptions.tabScale) *
+                ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale) *
                 (rowRoom - reservedSpacing) /
                 (widestRow - reservedSpacing),
-                ScaleY(1.0f * skyMenuOptions.tabScale)
+                ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale)
             );
         }
 
         totalWidth = GetTotalTabsWidth(_this, 0);
         startX = (SCREEN_WIDTH - totalWidth) / 2.0f;
         currentX = startX;
-        spacing = ScaleX(TABS_SPACING);
-        y = ScaleY(410.0f);
+        spacing = ScaleX(Settings::tabLayout.spacing);
+        y = ScaleY(Settings::tabLayout.row1Y);
 
 #else
         totalWidth = GetTotalTabsWidth(_this, 0);
         startX = (SCREEN_WIDTH - totalWidth) / 2.0f;
         currentX = startX;
-        spacing = ScaleX(TABS_SPACING);
-        y = ScaleY(410.0f);
+        spacing = ScaleX(Settings::tabLayout.spacing);
+        y = ScaleY(Settings::tabLayout.row1Y);
 #endif
 
         for (i = 0; i < SkyUI::tabs.size(); i++) {
@@ -1675,42 +1461,194 @@ void Renderer::DrawFront(CMenuManager* _this) {
                 totalWidth = saSecondRowWidth;
                 startX = (SCREEN_WIDTH - totalWidth) / 2.0f;
                 currentX = startX;
-                y = ScaleY(432.0f);
+                y = ScaleY(Settings::tabLayout.row2Y);
             }
 #else
             if (count == 4) { // second row
                 totalWidth = GetTotalTabsWidth(_this, i);
                 startX = (SCREEN_WIDTH - totalWidth) / 2;
                 currentX = startX;
-                y = ScaleY(432.0f);
+                y = ScaleY(Settings::tabLayout.row2Y);
             }
 #endif
 
-#ifdef GTASA
             str = GXTConfig::Get(SkyUI::tabs.at(i).str);
-#else
-            str = GXTConfig::Get(SkyUI::tabs.at(i).str);
-#endif
 #if defined(GTA3) && !SKYUI_IS_LCS
-            CFont::SetScale(ScaleX(0.28f * skyMenuOptions.tabScale), ScaleY(0.54f * skyMenuOptions.tabScale));
+            CFont::SetScale(ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale), ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale));
             naturalWidth = CFont::GetStringWidth(str, false);
-            availableWidth = ScaleX(58.0f);
+            availableWidth = ScaleX(Settings::tabLayout.maxRowWidth);
             if (naturalWidth > availableWidth)
-                CFont::SetScale(ScaleX(0.28f * skyMenuOptions.tabScale) * availableWidth / naturalWidth, ScaleY(0.54f * skyMenuOptions.tabScale));
+                CFont::SetScale(ScaleX(Settings::tabLayout.scale.x * Settings::ui.tabScale) * availableWidth / naturalWidth, ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale));
 #endif
 #ifdef GTASA
             strWidth = SkyTabWidthFor(static_cast<int32_t>(i), str);
 #else
             strWidth = CFont::GetStringWidth(str, false);
 #endif
-#ifdef GTASA
             DrawOneTab(_this, i, currentX, y, str);
-#else
-            DrawOneTab(_this, i, currentX, y, str);
-#endif
 #if !defined(GTA3) || SKYUI_IS_LCS
             currentX += strWidth + spacing;
 #endif
             count++;
+        }
+    }
+
+#ifdef GTAVC
+void Renderer::UpdateItemPoly(CMenuManager* _this, float x, float y, float halfw, float halfh) {
+        const float me = 8.0f;
+
+        if (!SkyUI::updateItemPoly)
+            return;
+
+        SkyUI::tempItemPoly.x1 = (x - halfw - ScaleX(plugin::RandomNumberInRange(-me / 2, me / 2)));
+        SkyUI::tempItemPoly.x2 = (x + halfw + ScaleX(plugin::RandomNumberInRange(-me / 2, me / 2)));
+        SkyUI::tempItemPoly.y1 = (y - halfh - ScaleY(plugin::RandomNumberInRange(-me / 2, me / 2)));
+        SkyUI::tempItemPoly.y2 = (y - halfh - ScaleY(plugin::RandomNumberInRange(-me / 2, me / 2)));
+
+        SkyUI::tempItemPoly.x3 = (x - halfw - ScaleX(plugin::RandomNumberInRange(-me / 2, me / 2)));
+        SkyUI::tempItemPoly.x4 = (x + halfw + ScaleX(plugin::RandomNumberInRange(-me / 2, me / 2)));
+        SkyUI::tempItemPoly.y3 = (y + halfh + ScaleY(plugin::RandomNumberInRange(-me / 2, me / 2)));
+        SkyUI::tempItemPoly.y4 = (y + halfh + ScaleY(plugin::RandomNumberInRange(-me / 2, me / 2)));
+
+        SkyUI::updateItemPoly = false;
+    }
+#endif
+
+void Renderer::PrintPlain(float x, float y, const std::string& text) {
+#ifdef GTASA
+        CFont::PrintString(x, y, text.c_str());
+#else
+        std::wstring wide(text.begin(), text.end());
+        CFont::PrintString(x, y, wide.c_str());
+#endif
+    }
+
+void Renderer::PrintSettingsColumn(float x, float y, const std::string& text, float width) {
+        float measured = 0.0f;
+#ifndef GTASA
+        std::wstring wide(text.begin(), text.end());
+#endif
+
+        CFont::SetScale(ScaleX(0.43f), ScaleY(0.85f));
+#ifdef GTASA
+        measured = CFont::GetStringWidth(text.c_str(), true);
+#else
+        measured = CFont::GetStringWidth(wide.c_str(), true);
+#endif
+        if (measured > width && measured > 0.0f)
+            CFont::SetScale(ScaleX(0.43f) * width / measured, ScaleY(0.85f));
+
+        PrintPlain(x, y, text);
+        CFont::SetScale(ScaleX(0.43f), ScaleY(0.85f));
+    }
+
+void Renderer::DrawRadioIcon(CMenuManager* _this, int8_t id, float x, float y, float scale) {
+#ifdef GTA3
+        uint8_t sprite = FE_RADIO1;
+
+        if (id == 9)
+            _this->m_aMenuSprites[MENUSPRITE_MP3LOGO].Draw(x, y, scale, scale, id == _this->m_nPrefsRadioStation ? CRGBA(255, 255, 255, SkyUI::GetAlpha()) : CRGBA(255, 255, 255, SkyUI::GetAlpha(55)));
+        else {
+            switch (id) {
+            case 0:
+                sprite = FE_RADIO1;
+                break;
+            case 1:
+                sprite = FE_RADIO2;
+                break;
+            case 2:
+                sprite = FE_RADIO5;
+                break;
+            case 3:
+                sprite = FE_RADIO7;
+                break;
+            case 4:
+                sprite = FE_RADIO8;
+                break;
+            case 5:
+                sprite = FE_RADIO3;
+                break;
+            case 6:
+                sprite = FE_RADIO4;
+                break;
+            case 7:
+                sprite = FE_RADIO6;
+                break;
+            case 8:
+                sprite = FE_RADIO9;
+                break;
+            }
+
+            _this->m_aFrontEndSprites[sprite].Draw(x, y, scale, scale, id == _this->m_nPrefsRadioStation ? CRGBA(255, 255, 255, SkyUI::GetAlpha()) : CRGBA(100, 100, 100, SkyUI::GetAlpha(100)));
+        }
+#elif defined(GTAVC)
+        _this->m_aMenuSprites[MENUSPRITE_WILDSTYLE + id].Draw(x, y, scale, scale, id == _this->m_nPrefsRadioStation ? CRGBA(255, 255, 255, SkyUI::GetAlpha()) : CRGBA(255, 255, 255, SkyUI::GetAlpha(55)));
+#endif
+
+        if (SkyUI::currentInput == SkyUI::INPUT_STANDARD && MenuNav::CheckHover(_this, x, x + scale, y, y + scale) == 2) {
+            _this->m_nPrefsRadioStation = id;
+
+#if defined(GTA3) || defined(GTAVC)
+            DMAudio.PlayFrontEndTrack(_this->m_nPrefsRadioStation, 1);
+#endif
+        }
+    }
+
+void Renderer::DrawSlider(CMenuManager* _this, float x, float y, float progress, int type) {
+#if SKYUI_IS_LCS
+        float _x = (x - ScaleX(-24.0f)), _y = (y), _w = ScaleX(8.0f), _h = ScaleY(11.0f), spacing = ScaleX(4.0f);
+#else
+        float _x = (x), _y = (y), _w = ScaleX(3.5f), _h = ScaleY(1.0f), spacing = _w;
+#endif
+        float off = ScaleY(2.0f), current = 0.0f, difference = 0.0f;
+        uint32_t i = 0;
+        bool selected = false, lower = false;
+        const int max_steps = 16 + 1;
+        int32_t steps = 0, step = 0;
+        int8_t delta = 0;
+
+        for (i = 0; i < 16; i++) {
+            current = i / 16.0f + 1 / 32.0f;
+            CSprite2d::DrawRect(CRect(_x + off, _y - _h + off, _x + _w + off, _y + off), CRGBA(0, 0, 0, SkyUI::GetAlpha()));
+
+            CSprite2d::DrawRect(CRect(_x, _y - _h, _x + _w, _y),
+#if SKYUI_IS_LCS
+                CRGBA(HUD_COLOUR_LCS_GREY, SkyUI::GetAlpha())
+#elif defined(GTASA)
+                HudColour.GetRGB(HUD_COLOUR_BLUEDARK, SkyUI::GetAlpha())
+#else
+                CRGBA(20, 94, 136, SkyUI::GetAlpha())
+#endif
+            );
+
+            selected = (aScreens[_this->m_nCurrentMenuPage].m_aEntries[_this->m_nCurrentMenuEntry].m_nAction == type) && SkyUI::currentInput == SkyUI::INPUT_STANDARD;
+            if (current < progress)
+                CSprite2d::DrawRect(CRect(_x, _y - _h, _x + _w, _y),
+#if SKYUI_IS_LCS
+                    selected ? CRGBA(HUD_COLOUR_WHITE, SkyUI::GetAlpha()) : CRGBA(HUD_COLOUR_LCS_MENU, SkyUI::GetAlpha())
+#elif defined(GTASA)
+                    HudColour.GetRGB(HUD_COLOUR_BLUELIGHT, SkyUI::GetAlpha())
+#else
+                    CRGBA(86, 196, 255, SkyUI::GetAlpha())
+#endif
+                );
+
+            if (selected && MenuNav::CheckHover(_this, CRect(_x - ScaleX(2.0f), _y - ScaleY(16.0f + 4), _x + _w + ScaleX(2.0f), _y + ScaleY(4.0f))) == 3) {
+                lower = current < progress;
+                difference = lower ? (progress - current) : (current - progress);
+                steps = static_cast<int32_t>(difference * max_steps);
+
+                delta = (lower) ? -1 : 1;
+                for (step = 0; step < steps; ++step) {
+                    _this->CheckSliderMovement(delta);
+                }
+            }
+
+            _x += _w + spacing;
+
+#if SKYUI_IS_LCS
+#else
+            _h += ScaleY(1.0f);
+#endif
         }
     }

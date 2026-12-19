@@ -9,6 +9,7 @@
 #include "CScene.h"
 #include "CGeneral.h"
 #include "CMenuManager.h"
+#include "Settings.h"
 #include "Timer.h"
 
 #include <algorithm>
@@ -85,7 +86,7 @@ void CLoadingScreen::RenderSplash() {
         GetCurrentDisplayedSplash().Draw(rect, color);
 
         if (m_currDisplayedSplash > 0)
-            GetGTALogo().Draw(ScaleX(44.0f - 24.0f), SCREEN_HEIGHT - ScaleY(56.0f + 192.0f), ScaleX(226.0f), ScaleY(226.0f), color);
+            GetGTALogo().Draw(ScaleX(Settings::loadingScreenLayout.logoPos.x), SCREEN_HEIGHT - ScaleY(Settings::loadingScreenLayout.logoPos.y), ScaleX(Settings::loadingScreenLayout.logoSize.x), ScaleY(Settings::loadingScreenLayout.logoSize.y), color);
 
         if (m_bFadeInNextSplashFromBlack || m_bFadeOutCurrSplashToBlack) {
             color.Set(0, 0, 0);
@@ -99,14 +100,14 @@ void CLoadingScreen::RenderSplash() {
             m_aSplashes[m_currDisplayedSplash - 1].sprite.Draw(rect, color);
 
             if (m_currDisplayedSplash - 1 > 0)
-                GetGTALogo().Draw(ScaleX(44.0f - 24.0f), SCREEN_HEIGHT - ScaleY(56.0f + 192.0f), ScaleX(226.0f), ScaleY(226.0f), color);
+                GetGTALogo().Draw(ScaleX(Settings::loadingScreenLayout.logoPos.x), SCREEN_HEIGHT - ScaleY(Settings::loadingScreenLayout.logoPos.y), ScaleX(Settings::loadingScreenLayout.logoSize.x), ScaleY(Settings::loadingScreenLayout.logoSize.y), color);
         }
     }
     else if (!m_bReadyToDelete) {
         GetCurrentDisplayedSplash().Draw(rect, color);
 
         if (m_currDisplayedSplash > 0)
-            GetGTALogo().Draw(ScaleX(44.0f - 24.0f), SCREEN_HEIGHT - ScaleY(56.0f + 192.0f), ScaleX(226.0f), ScaleY(226.0f), color);
+            GetGTALogo().Draw(ScaleX(Settings::loadingScreenLayout.logoPos.x), SCREEN_HEIGHT - ScaleY(Settings::loadingScreenLayout.logoPos.y), ScaleX(Settings::loadingScreenLayout.logoSize.x), ScaleY(Settings::loadingScreenLayout.logoSize.y), color);
     }
 }
 
@@ -181,7 +182,14 @@ void CLoadingScreen::RenderLoadingBar() {
     if (m_bLegalScreen || gfLoadingPercentage <= 0.0f || gfLoadingPercentage >= 100.0f)
         return;
 
-    DrawProgressBar(ScaleX(44.0f), SCREEN_HEIGHT - ScaleY(56.0f), ScaleX(172.0f), ScaleY(10.0f), gfLoadingPercentage / 100.0f, CRGBA(219, 36, 38, 255), CRGBA(96, 96, 96, 255));
+    DrawProgressBar(
+        ScaleX(Settings::loadingScreenLayout.barPos.x),
+        SCREEN_HEIGHT - ScaleY(Settings::loadingScreenLayout.barPos.y),
+        ScaleX(Settings::loadingScreenLayout.barSize.x),
+        ScaleY(Settings::loadingScreenLayout.barSize.y),
+        gfLoadingPercentage / 100.0f,
+        Settings::loadingScreenLayout.barFillColor,
+        Settings::loadingScreenLayout.barBgColor);
 }
 
 void CLoadingScreen::StartFading() {

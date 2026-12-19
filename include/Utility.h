@@ -5,7 +5,7 @@
 #include "CSprite2d.h"
 #include "CDraw.h"
 #include "CText.h"
-#include "MenuOptions.h"
+#include "Settings.h"
 
 #define FLASH_ITEM(on, off) ((CTimer::m_snTimeInMilliseconds % ((on) + (off))) < (on))
 #define FLASH_ITEM_PAUSE_MODE(on, off) ((CTimer::m_snTimeInMillisecondsPauseMode % ((on) + (off))) < (on))
@@ -22,7 +22,7 @@ static float GetAspectRatio() {
 #elif defined(GTASA)
     float& fScreenAspectRatio = CDraw::ms_fAspectRatio;
 #endif
-    return skyMenuOptions.Aspect(float(SCREEN_WIDTH), float(SCREEN_HEIGHT), fScreenAspectRatio);
+    return Settings::Aspect(float(SCREEN_WIDTH), float(SCREEN_HEIGHT), fScreenAspectRatio);
 }
 
 #define SCREEN_ASPECT_RATIO GetAspectRatio() // (SCREEN_WIDTH / SCREEN_HEIGHT)

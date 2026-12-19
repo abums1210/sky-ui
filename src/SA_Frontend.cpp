@@ -30,7 +30,7 @@ static float GetModLoaderRowWidth(int32_t first, int32_t rowCount, float spacing
     }
 
 static void PrintModLoaderHeader(
-    const SkyMenuOptions::HeaderLayout& cfg,
+    const SettingsHeaderLayout& cfg,
     const plugin::char_t* headerText,
     float x,
     float y,
@@ -125,7 +125,7 @@ static bool BeginMapLegendFix(
     constexpr unsigned int pivotRows = 11u;
     constexpr float titleOverhang = 16.0f / 448.0f, screenMargin = 0.02f, extraLiftPerRow = 0.35f;
 
-    if (!skyMenuOptions.mapLegendFix || !menu || menu->m_nCurrentMenuPage != MENUPAGE_MAP || SCREEN_HEIGHT <= 0.0f)
+    if (!Settings::map.legendFix || !menu || menu->m_nCurrentMenuPage != MENUPAGE_MAP || SCREEN_HEIGHT <= 0.0f)
         return false;
 
     for (i = 0; i < 5; ++i) {
@@ -189,7 +189,7 @@ static void DrawMapOverviewBorder(CMenuManager* menu) {
     if (!menu || SkyUI::menuState != SkyUI::STATE_IDLE ||
         menu->m_nCurrentMenuPage != MENUPAGE_MAP ||
         SkyUI::currentInput == SkyUI::INPUT_STANDARD ||
-        !skyMenuOptions.mapBorderEnabled || skyMenuOptions.mapRemoveBorder ||
+        !Settings::map.borderEnabled || Settings::map.removeBorder ||
         SCREEN_WIDTH <= 0.0f || SCREEN_HEIGHT <= 0.0f) {
         return;
     }
@@ -201,12 +201,7 @@ static void DrawMapOverviewBorder(CMenuManager* menu) {
     right = left + mapSide;
     bottom = top + mapSide;
 
-    const CRGBA frameColor(
-        static_cast<unsigned char>(skyMenuOptions.mapBorderR),
-        static_cast<unsigned char>(skyMenuOptions.mapBorderG),
-        static_cast<unsigned char>(skyMenuOptions.mapBorderB),
-        static_cast<unsigned char>(skyMenuOptions.mapBorderA)
-    );
+    const CRGBA frameColor = Settings::map.borderColor;
 
     RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
     RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
@@ -230,7 +225,7 @@ void SA_Frontend::DrawModLoaderChrome(CMenuManager* menu) {
         bool modLoaderMouseHover = false;
         CRect rect;
         static const int32_t initialTabs[] = {SkyUI::TAB_SAV, SkyUI::TAB_CON, SkyUI::TAB_AUD, SkyUI::TAB_DIS, SkyUI::TAB_GRA};
-        const auto& cfg = skyMenuOptions.modloaderHeaderLayout;
+        const auto& cfg = Settings::modloaderHeaderLayout;
 
         if (!SkyUI::modLoader ||
             menu->m_nCurrentMenuPage != SkyUI::MENUPAGE_MODLOADER ||
@@ -250,10 +245,10 @@ void SA_Frontend::DrawModLoaderChrome(CMenuManager* menu) {
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha()));
         CFont::SetColor(CRGBA(164, 196, 232, SkyUI::GetAlpha()));
         CFont::SetFontStyle(FONT_GOTHIC);
-        CFont::SetScale(ScaleY(cfg.scaleX), ScaleY(cfg.scaleY));
+        CFont::SetScale(ScaleY(cfg.scale.x), ScaleY(cfg.scale.y));
 
-        headerX = ScaleX(cfg.positionX);
-        headerY = ScaleY(cfg.positionY);
+        headerX = ScaleX(cfg.position.x);
+        headerY = ScaleY(cfg.position.y);
         thickness = cfg.outlineThickness;
         headerLetterSpacing = ScaleX(cfg.letterSpacing);
         headerText = GXTConfig::Get("SK_MODC");
@@ -290,12 +285,12 @@ void SA_Frontend::DrawModLoaderChrome(CMenuManager* menu) {
         CFont::SetEdge(0);
         CFont::SetDropShadowPosition(0);
         CFont::SetFontStyle(FONT_PRICEDOWN);
-        skyTabFontX = ScaleY(0.5f * skyMenuOptions.tabScale);
-        skyTabFontY = ScaleY(1.0f * skyMenuOptions.tabScale);
+        skyTabFontX = ScaleY(Settings::tabLayout.scale.x * Settings::ui.tabScale);
+        skyTabFontY = ScaleY(Settings::tabLayout.scale.y * Settings::ui.tabScale);
         CFont::SetScale(skyTabFontX, skyTabFontY);
         CFont::SetScaleForCurrentlanguage(skyTabFontX, skyTabFontY);
 
-        spacing = ScaleY(TABS_SPACING);
+        spacing = ScaleY(Settings::tabLayout.spacing);
         firstRowCount = menu->m_bGameNotLoaded
             ? (SkyUI::skyOgTab ? 4 : 3)
             : (SkyUI::skyOgTab ? 4 : 5);
@@ -303,12 +298,12 @@ void SA_Frontend::DrawModLoaderChrome(CMenuManager* menu) {
         firstRowWidth = GetModLoaderRowWidth(0, firstRowCount, spacing);
         secondRowWidth = GetModLoaderRowWidth(firstRowCount, secondRowCount, spacing);
         x = (SCREEN_WIDTH - firstRowWidth) / 2.0f;
-        y = ScaleY((SkyUI::skyOgTab && menu->m_bGameNotLoaded) ? 421.0f : 410.0f);
+        y = ScaleY((SkyUI::skyOgTab && menu->m_bGameNotLoaded) ? Settings::tabLayout.initialRow1Y : Settings::tabLayout.row1Y);
 
         for (index = 0; index < SkyUI::modLoaderVisibleTabCount; ++index) {
             if (index == firstRowCount) {
                 x = (SCREEN_WIDTH - secondRowWidth) / 2.0f;
-                y = ScaleY(432.0f);
+                y = ScaleY(Settings::tabLayout.row2Y);
             }
 
             tab = SkyUI::modLoaderVisibleTabIds[index];
@@ -414,14 +409,6 @@ void __fastcall SA_Frontend::DrawFrontend(CMenuManager* menu, void*) {
 void __cdecl SA_Frontend::NativePrintHook(float x, float y, const char* str) {
         CMenuScreen** screens = nullptr;
         const plugin::char_t* originalLabel = nullptr;
-        int lang = 0;
-        static const plugin::char_t* const translations[5] = {
-            "CONTROLLER PAD",
-            "MANETTE",
-            "CONTROLLER PAD",
-            "PANNELLO DI CONTROLLO",
-            "PANEL CONTROLADOR"
-        };
 
         if (str && FrontEndMenuManager.m_nCurrentMenuPage == SkyUI::MENUPAGE_CONTROLLER_PS2) {
             screens = reinterpret_cast<CMenuScreen**>(0x576B38);
@@ -430,9 +417,7 @@ void __cdecl SA_Frontend::NativePrintHook(float x, float y, const char* str) {
                     SkyUI::MENUACTION_SKYUI_CONTROLLER_TYPE) {
                 originalLabel = TheText.Get("FEC_RED");
                 if (originalLabel && std::strcmp(str, originalLabel) == 0) {
-                    lang = FrontEndMenuManager.m_nPrefsLanguage;
-                    if (lang < 0 || lang >= 5) lang = 0;
-                    str = translations[lang];
+                    str = GXTConfig::Get("SK_CPAD");
                 }
             }
         }

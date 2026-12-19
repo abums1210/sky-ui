@@ -7,6 +7,37 @@
 #include "Utility.h"
 #include <cstdint>
 
+#ifndef GTASA
+enum eControllerLabelSlot {
+    CTRL_SLOT_SHL_L,
+    CTRL_SLOT_SHL_R,
+    CTRL_SLOT_L_TOP_CAR,
+    CTRL_SLOT_L_TOP_FOOT,
+    CTRL_SLOT_L_MID_RS,
+    CTRL_SLOT_L_MID,
+    CTRL_SLOT_L_LOW,
+    CTRL_SLOT_CENTER,
+    CTRL_SLOT_HORN,
+    CTRL_SLOT_CAM,
+    CTRL_SLOT_CAM_CENTER,
+    CTRL_SLOT_PAUSE,
+    CTRL_SLOT_R_TOP,
+    CTRL_SLOT_JUMP,
+    CTRL_SLOT_BRAKE,
+    CTRL_SLOT_R_Y1,
+    CTRL_SLOT_R_Y2,
+    CTRL_SLOT_R_Y3,
+    CTRL_SLOT_R_Y4,
+    CTRL_SLOT_R_Y5,
+    CTRL_SLOT_R_Y6,
+};
+
+struct ControllerScreenLabel {
+    eControllerLabelSlot slot;
+    const char* key;
+};
+#endif
+
 class Renderer {
 public:
 #if defined(GTASA)
@@ -37,4 +68,11 @@ public:
     static float GetTotalTabsWidth(CMenuManager* _this, int32_t start);
     static void DrawOneTab(CMenuManager* _this, int32_t i, float x, float y, const plugin::char_t* str);
     static void DrawFront(CMenuManager* _this);
+#ifdef GTAVC
+    static void UpdateItemPoly(CMenuManager* _this, float x, float y, float halfw, float halfh);
+#endif
+    static void PrintPlain(float x, float y, const std::string& text);
+    static void PrintSettingsColumn(float x, float y, const std::string& text, float width);
+    static void DrawRadioIcon(CMenuManager* _this, int8_t id, float x, float y, float scale);
+    static void DrawSlider(CMenuManager* _this, float x, float y, float progress, int type = 0);
 };

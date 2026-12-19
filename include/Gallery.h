@@ -64,6 +64,7 @@ public:
     static void ReloadTopRowSettings();
 
     static const std::filesystem::path& Directory();
+    static void ResetCameraPreviewState();
     static void Shutdown();
     static bool ProcessDeletePic(CMenuManager* menu);
     static bool ProcessDeleteAll(CMenuManager* menu);

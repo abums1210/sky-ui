@@ -36,6 +36,9 @@
     <ClInclude Include="..\include\HelpPrompts.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="..\include\Hooks.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="..\include\ImgLoader.h">
       <Filter>include</Filter>
     </ClInclude>
@@ -54,7 +57,7 @@
     <ClInclude Include="..\include\MenuNavigation.h">
       <Filter>include</Filter>
     </ClInclude>
-    <ClInclude Include="..\include\MenuOptions.h">
+    <ClInclude Include="..\include\MenuScreens.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="..\include\ModuleList.hpp">
@@ -110,6 +113,9 @@
     <ClCompile Include="..\src\HelpPrompts.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\Hooks.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\ImgLoader.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -128,7 +134,7 @@
     <ClCompile Include="..\src\MenuNav.cpp">
       <Filter>src</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\MenuOptions.cpp">
+    <ClCompile Include="..\src\MenuScreens.cpp">
       <Filter>src</Filter>
     </ClCompile>
     <ClCompile Include="..\src\NativePages.cpp">

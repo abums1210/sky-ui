@@ -1,8 +1,26 @@
 #include "Input.h"
 #include "SkyUI.h"
 
+static bool StickHeld(int val, int dir) {
+        int threshold = Settings::controller.deadZoneThreshold;
+
+        if (!Settings::controller.leftStickNavigationInMenu)
+            return false;
+        return dir < 0 ? (val < -threshold) : (val > threshold);
+    }
+
+static bool StickEdge(int newVal, int oldVal, int dir) {
+        int threshold = Settings::controller.deadZoneThreshold;
+
+        if (!Settings::controller.leftStickNavigationInMenu)
+            return false;
+        return dir < 0
+            ? (newVal < -threshold && oldVal >= -threshold)
+            : (newVal > threshold && oldVal <= threshold);
+    }
+
 bool Input::ShowControllerPrompts() {
-        return skyMenuOptions.ControllerPrompts(HasPadInHands());
+        return Settings::ControllerPrompts(HasPadInHands());
     }
 
 bool Input::ShowControllerNavigationPrompts() {
@@ -10,7 +28,7 @@ bool Input::ShowControllerNavigationPrompts() {
         //   0 = Automatic  -> follow physical controller state
         //   1 = PC         -> force PC navigation artwork
         //   2 = Controller -> force controller navigation artwork
-        switch (skyMenuOptions.promptMode) {
+        switch (Settings::ui.promptMode) {
         case 1:
             return false;
         case 2:
@@ -71,32 +89,40 @@ bool Input::GetWheelDown() {
 
 bool Input::GetLeft() {
         CPad* pad = CPad::GetPad(0);
-        return (pad->NewState.DPadLeft && !pad->OldState.DPadLeft) || (pad->NewKeyState.left && !pad->OldKeyState.left);
+        return (pad->NewState.DPadLeft && !pad->OldState.DPadLeft) ||
+            (pad->NewKeyState.left && !pad->OldKeyState.left) ||
+            StickEdge(pad->NewState.LeftStickX, pad->OldState.LeftStickX, -1);
     }
 
 bool Input::GetRight() {
         CPad* pad = CPad::GetPad(0);
-        return (pad->NewState.DPadRight && !pad->OldState.DPadRight) || (pad->NewKeyState.right && !pad->OldKeyState.right);
+        return (pad->NewState.DPadRight && !pad->OldState.DPadRight) ||
+            (pad->NewKeyState.right && !pad->OldKeyState.right) ||
+            StickEdge(pad->NewState.LeftStickX, pad->OldState.LeftStickX, 1);
     }
 
 bool Input::GetUp() {
         CPad* pad = CPad::GetPad(0);
-        return (pad->NewState.DPadUp && !pad->OldState.DPadUp) || (pad->NewKeyState.up && !pad->OldKeyState.up);
+        return (pad->NewState.DPadUp && !pad->OldState.DPadUp) ||
+            (pad->NewKeyState.up && !pad->OldKeyState.up) ||
+            StickEdge(pad->NewState.LeftStickY, pad->OldState.LeftStickY, -1);
     }
 
 bool Input::GetUpPressed() {
         CPad* pad = CPad::GetPad(0);
-        return (pad->NewState.DPadUp) || (pad->NewKeyState.up);
+        return (pad->NewState.DPadUp) || (pad->NewKeyState.up) || StickHeld(pad->NewState.LeftStickY, -1);
     }
 
 bool Input::GetDown() {
         CPad* pad = CPad::GetPad(0);
-        return (pad->NewState.DPadDown && !pad->OldState.DPadDown) || (pad->NewKeyState.down && !pad->OldKeyState.down);
+        return (pad->NewState.DPadDown && !pad->OldState.DPadDown) ||
+            (pad->NewKeyState.down && !pad->OldKeyState.down) ||
+            StickEdge(pad->NewState.LeftStickY, pad->OldState.LeftStickY, 1);
     }
 
 bool Input::GetDownPressed() {
         CPad* pad = CPad::GetPad(0);
-        return (pad->NewState.DPadDown) || (pad->NewKeyState.down);
+        return (pad->NewState.DPadDown) || (pad->NewKeyState.down) || StickHeld(pad->NewState.LeftStickY, 1);
     }
 
 bool Input::GetEnter() {
@@ -329,7 +355,7 @@ void Input::DrawControllerSettings(CMenuManager*) {
         CFont::SetWrapx(SCREEN_WIDTH);
         CFont::SetDropShadowPosition(0);
         CFont::SetColor(CRGBA(225, 225, 225, 255));
-        SkyUI::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(68.0f), "SkyUI options");
+        Renderer::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(68.0f), "SkyUI options");
 
         count = static_cast<int>(settings.options.size());
         first = settings.selection / 7 * 7;
@@ -338,35 +364,35 @@ void Input::DrawControllerSettings(CMenuManager*) {
             if (i == settings.selection)
                 CSprite2d::DrawRect(CRect(ScaleXKeepCentered(46.0f), y - ScaleY(3.0f), ScaleXKeepCentered(594.0f), y + ScaleY(25.0f)), CRGBA(45, 76, 106, 255));
             CFont::SetOrientation(ALIGN_LEFT);
-            SkyUI::PrintSettingsColumn(ScaleXKeepCentered(54.0f), y, settings.options[i].label, ScaleX(380.0f));
+            Renderer::PrintSettingsColumn(ScaleXKeepCentered(54.0f), y, settings.options[i].label, ScaleX(380.0f));
             label = settings.GetFormattedValue(i);
             CFont::SetOrientation(ALIGN_RIGHT);
-            SkyUI::PrintSettingsColumn(ScaleXKeepCentered(566.0f), y, label, ScaleX(86.0f));
+            Renderer::PrintSettingsColumn(ScaleXKeepCentered(566.0f), y, label, ScaleX(86.0f));
             CFont::SetOrientation(ALIGN_LEFT);
-            SkyUI::PrintPlain(ScaleXKeepCentered(454.0f), y, "-");
-            SkyUI::PrintPlain(ScaleXKeepCentered(576.0f), y, "+");
+            Renderer::PrintPlain(ScaleXKeepCentered(454.0f), y, "-");
+            Renderer::PrintPlain(ScaleXKeepCentered(576.0f), y, "+");
         }
             CFont::SetOrientation(ALIGN_LEFT);
             CFont::SetScale(ScaleX(0.30f), ScaleY(0.65f));
-            SkyUI::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(337.0f), "< Previous page");
-            SkyUI::PrintPlain(ScaleXKeepCentered(240.0f), ScaleY(337.0f), "Page " + std::to_string(first / 7 + 1) + " / " + std::to_string((count + 6) / 7));
-            SkyUI::PrintPlain(ScaleXKeepCentered(440.0f), ScaleY(337.0f), "Next page >");
-            SkyUI::PrintPlain(ScaleXKeepCentered(210.0f), ScaleY(386.0f), settings.status);
+            Renderer::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(337.0f), "< Previous page");
+            Renderer::PrintPlain(ScaleXKeepCentered(240.0f), ScaleY(337.0f), "Page " + std::to_string(first / 7 + 1) + " / " + std::to_string((count + 6) / 7));
+            Renderer::PrintPlain(ScaleXKeepCentered(440.0f), ScaleY(337.0f), "Next page >");
+            Renderer::PrintPlain(ScaleXKeepCentered(210.0f), ScaleY(386.0f), settings.status);
         if (SkyUI::menuSettings.active) {
             CFont::SetScale(ScaleX(0.28f), ScaleY(0.65f));
-            SkyUI::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(353.0f), ShowControllerPrompts() ?
+            Renderer::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(353.0f), ShowControllerPrompts() ?
                 "Square/X: restore selected default" : "Home: restore selected default");
         }
         CFont::SetScale(ScaleX(0.32f), ScaleY(0.7f));
-        SkyUI::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(369.0f), ShowControllerPrompts() ?
+        Renderer::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(369.0f), ShowControllerPrompts() ?
             "Stick / D-pad: edit   L1/R1: page   Back: close" : "Arrows: edit   Click -/+: adjust   PgUp/PgDn: page");
-        SkyUI::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(386.0f), "< Back / Esc");
+        Renderer::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(386.0f), "< Back / Esc");
         if (SkyUI::menuSettings.active) {
             CFont::SetOrientation(ALIGN_LEFT);
-            CFont::SetScale(ScaleX(0.5f * skyMenuOptions.tabScale), ScaleY(skyMenuOptions.tabScale));
-            SkyUI::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(407.0f), "Menu text preview");
-            CFont::SetScale(ScaleX(0.35f * skyMenuOptions.helpScale), ScaleY(0.7f * skyMenuOptions.helpScale));
-            SkyUI::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(437.0f), "Help text preview - changes apply immediately");
+            CFont::SetScale(ScaleX(0.5f * Settings::ui.tabScale), ScaleY(Settings::ui.tabScale));
+            Renderer::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(407.0f), "Menu text preview");
+            CFont::SetScale(ScaleX(0.35f * Settings::ui.helpScale), ScaleY(0.7f * Settings::ui.helpScale));
+            Renderer::PrintPlain(ScaleXKeepCentered(52.0f), ScaleY(437.0f), "Help text preview - changes apply immediately");
         }
     }
 

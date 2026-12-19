@@ -29,18 +29,25 @@ static float LimitAxis(float cur, float move, float lo, float hi) {
     return move;
 }
 
+static bool IsWsfMapActive() {
+    return *reinterpret_cast<const uint8_t*>(0x58337B) == 0xE9;
+}
+
 static float MapVirtualScale() {
     return SCREEN_HEIGHT > 0.0f ? (448.0f / SCREEN_HEIGHT) : 1.0f;
 }
 
+static float MapVirtualScaleX() {
+    return IsWsfMapActive() ? MapVirtualScale() : (SCREEN_WIDTH > 0.0f ? (640.0f / SCREEN_WIDTH) : 1.0f);
+}
+
 static void ClampMapBase(CMenuManager* menu) {
-    float virtScale = 0.0f, virtW = 0.0f, virtH = 448.0f;
+    float virtW = 0.0f, virtH = 448.0f;
     float hx = 0.0f, hy = 0.0f, em = 0.0f;
     float loX = 0.0f, hiX = 0.0f, loY = 0.0f, hiY = 0.0f;
 
     if (!menu || !Map::skyMapEdgeStop) return;
-    virtScale = MapVirtualScale();
-    virtW = SCREEN_WIDTH * virtScale;
+    virtW = SCREEN_WIDTH * MapVirtualScaleX();
     hx = 0.9329f * menu->m_fMapZoom;
     hy = 0.9700f * menu->m_fMapZoom;
     em = Map::skyMapEdgeMargin;
@@ -149,7 +156,7 @@ void Map::ZoomLog(const char* fmt, ...) {
     va_start(args, fmt);
     std::vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
-    logPath = skyMenuOptions.path + ".mapzoom.log";
+    logPath = Settings::iniPath + ".mapzoom.log";
     if (fopen_s(&f, logPath.c_str(), "a") != 0 || !f) return;
     std::fputs(buf, f);
     std::fclose(f);
@@ -205,7 +212,7 @@ void Map::UpdateDrag(CMenuManager* menu) {
         static CVector2D vel = { 0.0f, 0.0f };
         static LARGE_INTEGER freq = {}, lastTime = {};
         LARGE_INTEGER now = {};
-        float dt = 0.016f, virtScale = 1.0f, dx = 0.0f, dy = 0.0f, damp = 0.0f;
+        float dt = 0.016f, dx = 0.0f, dy = 0.0f, damp = 0.0f;
         int mx = 0, my = 0, ddx = 0, ddy = 0;
         CPad* pad = nullptr;
 
@@ -225,7 +232,6 @@ void Map::UpdateDrag(CMenuManager* menu) {
         }
 
         MenuNav::UpdateMouse(menu);
-        virtScale = MapVirtualScale();
 
         if (!pad->NewMouseControllerState.lmb) {
             dragging = false;
@@ -270,8 +276,8 @@ void Map::UpdateDrag(CMenuManager* menu) {
         if (travel < 3.0f) return;
 
         skyMapDragMoved = true;
-        dx = static_cast<float>(ddx) * virtScale * skyMapDragScale;
-        dy = static_cast<float>(ddy) * virtScale * skyMapDragScale;
+        dx = static_cast<float>(ddx) * MapVirtualScaleX() * skyMapDragScale;
+        dy = static_cast<float>(ddy) * MapVirtualScale() * skyMapDragScale;
         menu->m_fMapBaseX += dx;
         menu->m_fMapBaseY += dy;
         vel.x = dx / dt;
@@ -364,7 +370,7 @@ void Map::InstallZoomWatch() {
         static bool installed = false;
         if (installed || (!skyMapZoomWatch && !skyMapZoomWatchReads)) return;
         installed = true;
-        const std::string logPath = skyMenuOptions.path + ".zoomwatch.log";
+        const std::string logPath = Settings::iniPath + ".zoomwatch.log";
         skyWatchLogFile = CreateFileA(logPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
                                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (skyWatchLogFile == INVALID_HANDLE_VALUE) return;
@@ -434,10 +440,9 @@ void Map::UpdateZoom(CMenuManager* menu) {
             skyZoomOwned = true;
             skyZoomAnchorSet = false;
         }
-        if (skyZoomK.x <= 0.0f && SCREEN_WIDTH > 0.0f && SCREEN_HEIGHT > 0.0f) {
-            skyZoomK.x = MapVirtualScale();
-            skyZoomK.y = MapVirtualScale();
-        }
+        skyZoomK.x = MapVirtualScaleX();
+        skyZoomK.y = MapVirtualScale();
+        MenuNav::UpdateMouse(menu);
         oldZoom = skyZoomValue;
         natZoom = menu->m_fMapZoom;
         natBaseX = menu->m_fMapBaseX;
@@ -457,24 +462,6 @@ void Map::UpdateZoom(CMenuManager* menu) {
         if (wheel) {
             ax = (skyMapZoomToCursor ? mouseX : SCREEN_WIDTH * 0.5f) * skyZoomK.x;
             ay = (skyMapZoomToCursor ? mouseY : SCREEN_HEIGHT * 0.5f) * skyZoomK.y;
-            if (skyMapZoomToCursor && nativeMoved) {
-                rn = natZoom / oldZoom;
-                if (std::fabs(rn - 1.0f) > 1e-4f) {
-                    inv = 1.0f / (1.0f - rn);
-                    dx = (natBaseX - rn * skyZoomPrevBase.x) * inv;
-                    dy = (natBaseY - rn * skyZoomPrevBase.y) * inv;
-                    ex = std::fabs(dx - ax);
-                    ey = std::fabs(dy - ay);
-                    if (ex < 0.06f * 853.0f) { if (ex < 0.03f * 853.0f && mouseX > 50.0f) skyZoomK.x += 0.5f * (dx / mouseX - skyZoomK.x); ax = dx; }
-                    if (ey < 0.06f * 448.0f) { if (ey < 0.03f * 448.0f && mouseY > 50.0f) skyZoomK.y += 0.5f * (dy / mouseY - skyZoomK.y); ay = dy; }
-                }
-            }
-            if (skyMapZoomToCursor && skyProbeResultValid) {
-                ax = skyProbeAnchor.x;
-                ay = skyProbeAnchor.y;
-                if (mouseX > 50.0f) skyZoomK.x += 0.5f * (ax / mouseX - skyZoomK.x);
-                if (mouseY > 50.0f) skyZoomK.y += 0.5f * (ay / mouseY - skyZoomK.y);
-            }
             skyZoomAnchor.x = ax;
             skyZoomAnchor.y = ay;
             skyZoomAnchorSet = true;
@@ -812,7 +799,7 @@ void Map::DumpCode() {
 
         if (done || !skyMapZoomDumpCode) return;
         done = true;
-        binPath = skyMenuOptions.path + ".mapcode.bin";
+        binPath = Settings::iniPath + ".mapcode.bin";
         if (fopen_s(&f, binPath.c_str(), "wb") != 0 || !f) return;
         for (const SkyMapDumpRange& r : ranges) {
             std::fwrite(&r, sizeof(r), 1, f);

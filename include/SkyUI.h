@@ -73,6 +73,7 @@
 #include "Input.h"
 #include "HelpPrompts.h"
 #include "MenuNav.h"
+#include "MenuScreens.h"
 #include "Renderer.h"
 #include <filesystem>
 #ifdef GTASA
@@ -286,7 +287,7 @@ public:
     static inline int32_t timeToVibrate = 0;
     static inline uint8_t configLayout = 0;
 
-    static inline SkyUISettings menuSettings{ skyMenuOptions };
+    static inline SkyUISettings menuSettings{};
     static inline int settingsOwnerPage = -1;
     static inline SkyMenuNavigation settingsNavigation;
 
@@ -390,10 +391,6 @@ public:
     static CSprite2d& SkinSelSprite();
 #endif
 #ifdef GTAVC
-    static void UpdateItemPoly(CMenuManager* _this, float x, float y, float halfw, float halfh);
-    static void SwitchCurrentScreenHack(CMenuManager* _this, uint32_t curr, uint32_t dest);
-    static void RestoreAllScreenHacks(CMenuManager* _this, bool switchPage);
-    static bool IsCurrentScreenCustom(CMenuManager* _this);
     static void Translate(CMenuPoly& pos);
     static void Scale(CMenuPoly& pos, float value);
 #endif
@@ -412,15 +409,8 @@ public:
     static void SaveOrLoadSettingsCB(void (*cb)(bool isLoading));
     static void ChangeState(int8_t state);
     static void EscMenuCompletely(CMenuManager* _this);
-    static void PrintPlain(float x, float y, const std::string& text);
-    static void PrintSettingsColumn(float x, float y, const std::string& text, float width);
-    static const plugin::char_t* GetHelpPrompt(const std::string& key);
     static void Process(CMenuManager* _this);
-    static const plugin::char_t* ProcessMenuOptionsStrings(CMenuManager* _this, int32_t i);
-    static uint8_t ProcessMenuOptions(CMenuManager* _this, int8_t arrows, bool* back, bool enter);
     static CRect Translate(CRect& rect);
-    static void DrawRadioIcon(CMenuManager* _this, int8_t id, float x, float y, float scale);
-    static void DrawSlider(CMenuManager* _this, float x, float y, float progress, int type = 0);
     static void CheckForExternalScripts();
     static void Init();
     static void InitAfterRw();

@@ -1,11 +1,10 @@
 #include "SkyUISettings.h"
-#include "MenuOptions.h"
 #include <algorithm>
 #include <cmath>
 
 const float SkyUISettings::aspects[6] = { 0.0f, 4.0f/3.0f, 16.0f/10.0f, 16.0f/9.0f, 21.0f/9.0f, 32.0f/9.0f };
 
-SkyUISettings::SkyUISettings(SkyMenuOptions& optionsConfig) : config(optionsConfig) {
+SkyUISettings::SkyUISettings() {
     path = L"SkyUI";
     options = {
         {"UI", "PromptMode", "Button prompts", 0, 0, 2, 1},
@@ -53,7 +52,7 @@ bool SkyUISettings::Write(size_t i, int value, int) {
     int millionths = 0;
     std::string key, text, fraction;
     bool isFloat = false;
-    if (i >= options.size() || config.path.empty()) {
+    if (i >= options.size() || Settings::iniPath.empty()) {
         status = "SkyUI INI unavailable";
         return false;
     }
@@ -81,14 +80,14 @@ bool SkyUISettings::Write(size_t i, int value, int) {
         status = "Could not save SkyUI INI";
         return false;
     }
-    if (key == "PromptMode") { Settings::ui.promptMode = value; config.promptMode = value; }
-    else if (key == "TabTextScale") { Settings::ui.tabScale = number; config.tabScale = number; }
-    else if (key == "HelpTextScale") { Settings::ui.helpScale = number; config.helpScale = number; }
-    else if (key == "ForceFixedAspectRatio") { Settings::ui.displayAspect = value != 0; config.displayAspect = value != 0; }
-    else if (key == "ShowGInputHint") { Settings::ui.showGInputHint = value != 0; config.showGInputHint = value != 0; }
-    else if (key == "ReduceMotion") { Settings::ui.reduceMotion = value != 0; config.reduceMotion = value != 0; }
-    else if (key == "AnimationSpeed") { Settings::ui.animationSpeed = number; config.animationSpeed = number; }
-    else { Settings::ui.aspectOverride = number; config.aspectOverride = number; }
+    if (key == "PromptMode") Settings::ui.promptMode = value;
+    else if (key == "TabTextScale") Settings::ui.tabScale = number;
+    else if (key == "HelpTextScale") Settings::ui.helpScale = number;
+    else if (key == "ForceFixedAspectRatio") Settings::ui.displayAspect = value != 0;
+    else if (key == "ShowGInputHint") Settings::ui.showGInputHint = value != 0;
+    else if (key == "ReduceMotion") Settings::ui.reduceMotion = value != 0;
+    else if (key == "AnimationSpeed") Settings::ui.animationSpeed = number;
+    else Settings::ui.aspectOverride = number;
     status = "Saved - applied";
     return true;
 }

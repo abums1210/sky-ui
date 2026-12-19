@@ -244,7 +244,7 @@ void MenuNav::SwitchTab(CMenuManager* _this, uint8_t tab) {
 #endif
 
 #ifdef GTAVC
-        SkyUI::RestoreAllScreenHacks(_this, true);
+        MenuScreens::RestoreAllScreenHacks(_this, true);
 #endif
     }
 
@@ -341,7 +341,7 @@ void MenuNav::EscTab(CMenuManager* _this, bool playSound) {
         // Let the normal EscTab() path switch to SkyUI's tab menu.
         if (_this->m_nCurrentMenuPage == SkyUI::MENUPAGE_GALLERY &&
             SkyUI::currentInput == SkyUI::INPUT_STANDARD && Gallery::galleryFullView &&
-            !Gallery::galleryFullView2 && !skyMenuOptions.tileGallery &&
+            !Gallery::galleryFullView2 && !Settings::gallery.tileGallery &&
             !Gallery::cameraPreviewActive) {
             Gallery::galleryFullView = false;
             Gallery::galleryFullView2 = false;
@@ -353,13 +353,7 @@ void MenuNav::EscTab(CMenuManager* _this, bool playSound) {
             SkyUI::currentInput == SkyUI::INPUT_STANDARD &&
             Gallery::galleryFullView) {
             if (Gallery::cameraPreviewActive && Gallery::cameraPreviewOpenedFrontend) {
-                Gallery::cameraPreviewActive = false;
-                Gallery::cameraPreviewOpenedFrontend = false;
-                Gallery::cameraPreviewStartupRequested = false;
-                Gallery::cameraPreviewPending = false;
-                Gallery::cameraPreviewPendingPath.clear();
-
-                Gallery::galleryFullView = false;
+                Gallery::ResetCameraPreviewState();
                 Gallery::Shutdown();
                 Gallery::scanGalleryPhotos = true;
 
@@ -622,12 +616,12 @@ void MenuNav::UpdateStandard(CMenuManager* _this) {
 
         if (_this->m_nCurrentMenuPage != GetTargetPage()
 #ifdef GTAVC
-            || SkyUI::IsCurrentScreenCustom(_this)
+            || MenuScreens::IsCurrentScreenCustom(_this)
 #endif
             ) {
 #ifdef GTAVC
-            if (Input::GetEsc() && SkyUI::IsCurrentScreenCustom(_this))
-                SkyUI::RestoreAllScreenHacks(_this, true);
+            if (Input::GetEsc() && MenuScreens::IsCurrentScreenCustom(_this))
+                MenuScreens::RestoreAllScreenHacks(_this, true);
 #endif
         }
         else {

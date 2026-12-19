@@ -16,10 +16,10 @@ static CRect TileHitbox(int slot) {
 
     column = slot % 3;
     row = slot / 3;
-    tileW = ScaleX(168.0f);
-    tileH = ScaleY(108.0f);
-    cx = SCREEN_WIDTH * 0.5f + ScaleX((column - 1) * 178.0f);
-    cy = ScaleY(190.0f + row * 122.0f);
+    tileW = ScaleX(Settings::gallery.gridTileSize.x);
+    tileH = ScaleY(Settings::gallery.gridTileSize.y);
+    cx = SCREEN_WIDTH * 0.5f + ScaleX((column - 1) * Settings::gallery.gridStep.x);
+    cy = ScaleY(Settings::gallery.gridStartY + row * Settings::gallery.gridStep.y);
     halfW = tileW * 0.5f;
     halfH = tileH * 0.5f;
     return CRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
@@ -32,8 +32,8 @@ static CRect FullViewFrameRect(bool enlarged) {
     RwTexture* t = nullptr;
     RwRaster* raster = nullptr;
 
-    photoCenterX = SCREEN_WIDTH * 0.5f + (enlarged ? ScaleX(-2.23f) : 0.0f);
-    photoCenterY = ScaleY(252.0f + (enlarged ? -28.996f : 0.0f));
+    photoCenterX = SCREEN_WIDTH * 0.5f + ScaleX(Settings::gallery.fullView1CenterOffset.x) + (enlarged ? ScaleX(-2.23f) : 0.0f);
+    photoCenterY = ScaleY(Settings::gallery.fullView1CenterOffset.y + (enlarged ? -28.996f : 0.0f));
     if (Gallery::currentGalleryPhoto >= 0 && Gallery::currentGalleryPhoto < Gallery::numGalleryPhotos) {
         t = Gallery::galleryPhotos[Gallery::currentGalleryPhoto].texture;
         raster = t ? RwTextureGetRaster(t) : nullptr;
@@ -43,9 +43,9 @@ static CRect FullViewFrameRect(bool enlarged) {
         }
     }
 
-    maxWidth = std::max(1.0f, std::min(ScaleX(528.0f), SCREEN_WIDTH - ScaleX(80.0f)));
-    topLimit = ScaleY(120.0f);
-    bottomLimit = std::min(ScaleY(384.0f), SCREEN_HEIGHT - ScaleY(50.0f));
+    maxWidth = std::max(1.0f, std::min(ScaleX(Settings::gallery.fullView1MaxWidth), SCREEN_WIDTH - ScaleX(80.0f)));
+    topLimit = ScaleY(Settings::gallery.fullView1TopLimit);
+    bottomLimit = std::min(ScaleY(Settings::gallery.fullView1BottomLimit), SCREEN_HEIGHT - ScaleY(50.0f));
     maxHeight = std::max(1.0f, 2.0f * std::min(photoCenterY - topLimit, bottomLimit - photoCenterY));
     scale = std::min(maxWidth / imageWidth, maxHeight / imageHeight);
 
@@ -363,6 +363,16 @@ const std::filesystem::path& Gallery::Directory() {
         return galleryDirectory;
     }
 
+void Gallery::ResetCameraPreviewState() {
+        cameraPreviewSaveSuccessActive = false;
+        cameraPreviewActive = false;
+        cameraPreviewPending = false;
+        cameraPreviewStartupRequested = false;
+        cameraPreviewOpenedFrontend = false;
+        cameraPreviewPendingPath.clear();
+        cameraSaveConfirmPath.clear();
+    }
+
 void Gallery::Shutdown() {
         for (auto& it : galleryPhotos) {
             if (it.texture) RwTextureDestroy(it.texture);
@@ -493,7 +503,7 @@ void Gallery::Process(CMenuManager* _this) {
             return;
         }
 
-        if (!skyMenuOptions.tileGallery) {
+        if (!Settings::gallery.tileGallery) {
             galleryFullView = true;
             HandleHorizontalPhotoNav(_this, pad, true);
             return;
@@ -673,7 +683,7 @@ void Gallery::DrawCameraSaveConfirm() {
         float spriteW = 0.0f, spriteH = 0.0f, textOffset = 0.0f, yesSpriteY = 0.0f, noSpriteY = 0.0f;
         bool available = false;
         int noSprite = 0;
-        const SkyMenuOptions::HelperPromptLayout* helperLayout = nullptr;
+        const SettingsHelperPromptLayout* helperLayout = nullptr;
         CRGBA white(255, 255, 255, 255);
         CRGBA questionColor(255, 255, 255, SkyUI::GetAlpha(255));
         CRGBA actionColor(150, 150, 150, SkyUI::GetAlpha(255));
@@ -690,9 +700,9 @@ void Gallery::DrawCameraSaveConfirm() {
         yesX = cx - ScaleX(265.0f + savePhotoHelperSpreadX) + ScaleX(savePhotoYes.x);
         noX = cx + ScaleX(225.0f + savePhotoHelperSpreadX) + ScaleX(savePhotoNo.x);
 
-        helperLayout = &skyMenuOptions.PromptLayout(false);
-        spriteW = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * helperLayout->spriteScaleX;
-        spriteH = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * helperLayout->spriteScaleY;
+        helperLayout = &Settings::PromptLayout(false);
+        spriteW = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * helperLayout->spriteScale.x;
+        spriteH = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * helperLayout->spriteScale.y;
         textOffset = spriteW + HelpPrompts::VisibleTextGap();
         yesSpriteY = yesY + ScaleY(1.5f);
         noSpriteY = noY + ScaleY(1.5f);
@@ -714,8 +724,8 @@ void Gallery::DrawCameraSaveConfirm() {
         CFont::SetOrientation(ALIGN_LEFT);
         CFont::SetFontStyle(FONT_MENU);
         CFont::SetScaleForCurrentlanguage(
-            ScaleX(helperLayout->textScaleX * skyMenuOptions.helpScale),
-            ScaleY(helperLayout->textScaleY * skyMenuOptions.helpScale));
+            ScaleX(helperLayout->textScale.x * Settings::ui.helpScale),
+            ScaleY(helperLayout->textScale.y * Settings::ui.helpScale));
         CFont::SetDropShadowPosition(1);
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha(255)));
         CFont::SetEdge(1);
@@ -769,14 +779,14 @@ void Gallery::DrawCameraSaveSuccess() {
         CFont::SetFontStyle(FONT_GOTHIC);
         CFont::SetScaleForCurrentlanguage(ScaleX(0.78f), ScaleY(1.38f));
         CFont::SetColor(activeColor);
-        CFont::PrintString(ScaleX(38.0f), ScaleY(42.0f), GXTConfig::Get("SK_GTITL"));
+        CFont::PrintString(ScaleX(Settings::gallery.saveSuccessTitlePos.x), ScaleY(Settings::gallery.saveSuccessTitlePos.y), GXTConfig::Get("SK_GTITL"));
 
         CFont::SetFontStyle(FONT_SUBTITLES);
         CFont::SetScaleForCurrentlanguage(ScaleX(0.54f), ScaleY(0.92f));
         CFont::SetColor(inactiveColor);
-        CFont::PrintString(ScaleX(38.0f), ScaleY(106.0f), GXTConfig::Get("SK_GSAVE_OK"));
+        CFont::PrintString(ScaleX(Settings::gallery.saveSuccessMsgPos.x), ScaleY(Settings::gallery.saveSuccessMsgPos.y), GXTConfig::Get("SK_GSAVE_OK"));
 
-        rowY = ScaleY(284.0f);
+        rowY = ScaleY(Settings::gallery.saveSuccessOkY);
         CFont::SetOrientation(ALIGN_CENTER);
         CFont::SetFontStyle(FONT_MENU);
         CFont::SetScaleForCurrentlanguage(ScaleX(0.55f), ScaleY(1.05f));
@@ -784,13 +794,13 @@ void Gallery::DrawCameraSaveSuccess() {
         CFont::PrintString(cx, rowY, GXTConfig::Get("SK_GOK"));
 
         if (FrontEndMenuManager.m_bTexturesLoaded && arrow.m_pTexture) {
-            arrowX = cx - ScaleX(53.0f);
-            arrowY = rowY + ScaleY(2.0f);
+            arrowX = cx + ScaleX(Settings::gallery.saveSuccessArrowOffset.x);
+            arrowY = rowY + ScaleY(Settings::gallery.saveSuccessArrowOffset.y);
             arrow.Draw(CRect(arrowX, arrowY, arrowX + ScaleY(22.0f), arrowY + ScaleY(36.0f)), activeColor);
         }
 
-        helperX = ScaleX(14.0f);
-        helperY = SCREEN_HEIGHT - ScaleY(38.0f);
+        helperX = ScaleX(Settings::gallery.saveSuccessHelperPos.x);
+        helperY = SCREEN_HEIGHT - ScaleY(Settings::gallery.saveSuccessHelperPos.y);
         size = ScaleY(20.0f);
         if (Input::ShowControllerPrompts()) {
             auto& sprites = HelpPrompts::controllerPlayStationButtons ? ImgLoader::ps3btns : ImgLoader::x360btns;
@@ -866,8 +876,8 @@ void Gallery::Draw(CMenuManager* _this) {
             }
             if (!statusLine.empty()) {
                 statusLine += " ( " + std::to_string(numGalleryPhotos) + " )";
-                statusLeft = SCREEN_WIDTH * 0.5f + ScaleX(45.0f + skyMenuOptions.galleryStatusOffsetX + galleryTopStatus.x);
-                statusY = ScaleY(100.0f + skyMenuOptions.galleryStatusOffsetY + galleryTopStatus.y);
+                statusLeft = SCREEN_WIDTH * 0.5f + ScaleX(45.0f + Settings::gallery.statusOffset.x + galleryTopStatus.x);
+                statusY = ScaleY(100.0f + Settings::gallery.statusOffset.y + galleryTopStatus.y);
                 maxWidth = std::max(ScaleX(80.0f), SCREEN_WIDTH - statusLeft - ScaleX(20.0f));
 
                 CFont::SetProportional(true);
@@ -913,13 +923,13 @@ void Gallery::Draw(CMenuManager* _this) {
             if (!Input::ShowControllerPrompts())
                 CMessages::InsertPlayerControlKeysInString(gString);
             CFont::PrintString(ScaleXKeepCentered(100.0f), ScaleY(247.0f), gString);
-        } else if (skyMenuOptions.tileGallery && !galleryFullView) {
+        } else if (Settings::gallery.tileGallery && !galleryFullView) {
             if (numGalleryPhotos <= 0)
                 return;
 
             firstPhoto = (currentGalleryPhoto / 6) * 6;
-            tileW = ScaleX(168.0f);
-            tileH = ScaleY(108.0f);
+            tileW = ScaleX(Settings::gallery.gridTileSize.x);
+            tileH = ScaleY(Settings::gallery.gridTileSize.y);
 
             for (slot = 0; slot < 6; ++slot) {
                 photoIndex = firstPhoto + slot;
@@ -989,7 +999,7 @@ void Gallery::Draw(CMenuManager* _this) {
                 CFont::SetScale(ScaleX(0.8f), ScaleY(0.8f));
 
                 snprintf(buff, sizeof(buff), "%d/%d ( %d )", currentGalleryPhoto + 1, numGalleryPhotos, numGalleryPhotos);
-                CFont::PrintString(frameRect.right - ScaleX(33.0f), frameRect.bottom - ScaleY(37.0f), buff);
+                CFont::PrintString(frameRect.right - ScaleX(Settings::gallery.fullView1CounterOffset.x), frameRect.bottom - ScaleY(Settings::gallery.fullView1CounterOffset.y), buff);
             }
 
             DrawUnfilledRect(photoCenterX, photoCenterY, ScaleY(4.0f), frameWidth, frameHeight, HudColour.GetRGB(HUD_COLOUR_BLACK, 255));

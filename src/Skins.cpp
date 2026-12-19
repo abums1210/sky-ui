@@ -224,7 +224,8 @@ void Skins::RenderClump(RpClump* clump) {
 
 void Skins::DrawPlayerSetupScreen(CMenuManager* _this) {
         static uint32_t prevTime = 0;
-        float x = 96.0f, y = 96.0f, rot = 0.0f, f = 0.0f, nexty = 0.0f;
+        float x = Settings::skinsLayout.listPos.x, y = Settings::skinsLayout.listPos.y, rot = 0.0f, f = 0.0f, nexty = 0.0f;
+        float listW = Settings::skinsLayout.listWidth, rowH = Settings::skinsLayout.rowHeight;
         CPad* pad = nullptr;
         int32_t lastPage = 0, lastSkinForThisPage = 0;
         uint32_t lastSkin = 0, renderedItems = 0, i = 0;
@@ -254,13 +255,13 @@ void Skins::DrawPlayerSetupScreen(CMenuManager* _this) {
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha()));
         CFont::SetColor(CRGBA(219, 36, 38, SkyUI::GetAlpha()));
         CFont::SetFontStyle(2);
-        CFont::SetScale(ScaleX(0.4f), ScaleY(0.8f));
+        CFont::SetScale(ScaleX(Settings::skinsLayout.headerScale.x), ScaleY(Settings::skinsLayout.headerScale.y));
         CFont::PrintString(ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleY(y), GXTConfig::Get("FES_SKN"));
 
         CFont::SetRightJustifyOn();
-        CFont::PrintString(ScaleXKeepCentered(x + 256.0f + SkyUI::GetMenuOffsetX()), ScaleY(y), GXTConfig::Get("FES_DAT"));
+        CFont::PrintString(ScaleXKeepCentered(x + listW + SkyUI::GetMenuOffsetX()), ScaleY(y), GXTConfig::Get("FES_DAT"));
 
-        CFont::SetScale(ScaleX(0.3f), ScaleY(0.6f));
+        CFont::SetScale(ScaleX(Settings::skinsLayout.itemScale.x), ScaleY(Settings::skinsLayout.itemScale.y));
         CFont::SetFontStyle(0);
         CFont::SetDropShadowPosition(0);
 
@@ -325,7 +326,7 @@ void Skins::DrawPlayerSetupScreen(CMenuManager* _this) {
                     playerZoom -= 0.1f;
 
                 playerZoom = CLAMP(playerZoom, 0.3f, 1.0f);
-                f = skyMenuOptions.Blend(CTimer::m_snTimeInMillisecondsPauseMode - prevTime, 0.01f);
+                f = Settings::Blend(CTimer::m_snTimeInMillisecondsPauseMode - prevTime, 0.01f);
                 playerZoomLerp = std::lerp(playerZoomLerp, playerZoom, f);
                 prevTime = CTimer::m_snTimeInMillisecondsPauseMode;
             }
@@ -336,10 +337,10 @@ void Skins::DrawPlayerSetupScreen(CMenuManager* _this) {
 
                 auto& skin = playerSkins[i];
                 CFont::SetRightJustifyOff();
-                nexty = 12.0f * renderedItems;
+                nexty = rowH * renderedItems;
 
                 if (_this->m_bShowMouse &&
-                    _this->CheckHover(ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleXKeepCentered(x + 256.0f + SkyUI::GetMenuOffsetX()), ScaleY(y + 22.0f + nexty), ScaleY(y + 22.0f + nexty + 12.0f))) {
+                    _this->CheckHover(ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleXKeepCentered(x + listW + SkyUI::GetMenuOffsetX()), ScaleY(y + 22.0f + nexty), ScaleY(y + 22.0f + nexty + rowH))) {
                     if (currPlayerSkin != i)
                         currPlayerSkin = i;
 
@@ -359,31 +360,31 @@ void Skins::DrawPlayerSetupScreen(CMenuManager* _this) {
 
                 CFont::PrintString(ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleY(y + 22.0f + nexty), skin.m_aSkinNameDisplayed);
                 CFont::SetRightJustifyOn();
-                CFont::PrintString(ScaleXKeepCentered(x + 256.0f + SkyUI::GetMenuOffsetX()), ScaleY(y + 22.0f + nexty), skin.m_aDateInfo);
+                CFont::PrintString(ScaleXKeepCentered(x + listW + SkyUI::GetMenuOffsetX()), ScaleY(y + 22.0f + nexty), skin.m_aDateInfo);
                 renderedItems++;
             }
 
             DrawSkinDividerLine(
                 ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleY(y + 20.0f),
-                ScaleXKeepCentered(x + 256.0f + SkyUI::GetMenuOffsetX()), ScaleY(y + 20.0f + 0.5f));
+                ScaleXKeepCentered(x + listW + SkyUI::GetMenuOffsetX()), ScaleY(y + 20.0f + 0.5f));
             DrawSkinDividerLine(
-                ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleY(y + 38.0f + 12.0f * NUM_VISIBLE_ITEMS),
-                ScaleXKeepCentered(x + 256.0f + SkyUI::GetMenuOffsetX()), ScaleY(y + 38.5f + 12.0f * NUM_VISIBLE_ITEMS));
+                ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleY(y + 38.0f + rowH * NUM_VISIBLE_ITEMS),
+                ScaleXKeepCentered(x + listW + SkyUI::GetMenuOffsetX()), ScaleY(y + 38.5f + rowH * NUM_VISIBLE_ITEMS));
 
             CFont::SetColor(CRGBA(111, 165, 208, SkyUI::GetAlpha()));
             sprintf(buff, "Current: %s", _this->m_nPrefsSkinFile);
             CFont::SetRightJustifyOff();
-            CFont::PrintString(ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleY(y + 42.0f + 12.0f * NUM_VISIBLE_ITEMS), buff);
+            CFont::PrintString(ScaleXKeepCentered(x + SkyUI::GetMenuOffsetX()), ScaleY(y + 42.0f + rowH * NUM_VISIBLE_ITEMS), buff);
 
             sprintf(buff, "%d/%d", currPlayerSkinPage + 1, lastPage + 1);
             CFont::SetRightJustifyOn();
-            CFont::PrintString(ScaleXKeepCentered(x + 256.0f + SkyUI::GetMenuOffsetX()), ScaleY(y + 42.0f + 12.0f * NUM_VISIBLE_ITEMS), buff);
+            CFont::PrintString(ScaleXKeepCentered(x + listW + SkyUI::GetMenuOffsetX()), ScaleY(y + 42.0f + rowH * NUM_VISIBLE_ITEMS), buff);
 
             RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDONE);
             RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
 
             if (SkyUI::SkinSelSprite().m_pTexture)
-                SkyUI::SkinSelSprite().Draw(CRect((SCREEN_WIDTH / 2) + ScaleX(38.0f - ((1.0f - playerZoomLerp) * 128.0f)), 0.0f, (SCREEN_WIDTH / 2) + ScaleX(38.0f + 160.0f + ((1.0f - playerZoomLerp) * 128.0f)), SCREEN_HEIGHT - ScaleY(90.25f)), ssc);
+                SkyUI::SkinSelSprite().Draw(CRect((SCREEN_WIDTH / 2) + ScaleX(Settings::skinsLayout.previewOffsetX - ((1.0f - playerZoomLerp) * 128.0f)), 0.0f, (SCREEN_WIDTH / 2) + ScaleX(Settings::skinsLayout.previewOffsetX + Settings::skinsLayout.previewWidth + ((1.0f - playerZoomLerp) * 128.0f)), SCREEN_HEIGHT - ScaleY(Settings::skinsLayout.previewBottomMargin)), ssc);
 
             RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
             RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
@@ -404,7 +405,7 @@ void Skins::RenderFrontendPlayer(CMenuManager* _this, float rot) {
         newViewport.X = 0.0f;
         newViewport.Y = ScaleY(4.0f);
         newViewport.Width = SCREEN_WIDTH;
-        newViewport.Height = SCREEN_HEIGHT - ScaleY(90.25f);
+        newViewport.Height = SCREEN_HEIGHT - ScaleY(Settings::skinsLayout.previewBottomMargin);
         newViewport.Width -= newViewport.X;
         newViewport.Height -= newViewport.Y;
 
@@ -428,7 +429,7 @@ void Skins::RenderFrontendPlayer(CMenuManager* _this, float rot) {
             playerRotationLerp += 360.0f;
         }
 
-        f = skyMenuOptions.Blend(CTimer::m_snTimeInMillisecondsPauseMode - prevTime, 0.01f);
+        f = Settings::Blend(CTimer::m_snTimeInMillisecondsPauseMode - prevTime, 0.01f);
         playerRotationLerp = std::lerp(playerRotationLerp, playerRotation, f);
         prevTime = CTimer::m_snTimeInMillisecondsPauseMode;
 

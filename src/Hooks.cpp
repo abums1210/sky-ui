@@ -8,6 +8,7 @@
 #include "Map.h"
 #include "Gallery.h"
 #include "HelpPrompts.h"
+#include "MenuScreens.h"
 #include "NativePages.h"
 #include "GXTConfig.h"
 
@@ -46,26 +47,26 @@ bool Hooks::InstallPreservingHook(uintptr_t address, std::initializer_list<uint8
 #if defined(GTA3)
 
 void __cdecl Hooks::DrawActionHook(float, float, wchar_t* str) {
-    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX()));
+    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX()));
     CFont::Details.m_Color.a = std::min(CFont::Details.m_Color.a, (uint8_t)SkyUI::GetAlpha());
     CFont::Details.m_DropColor.a = std::min(CFont::Details.m_DropColor.a, (uint8_t)SkyUI::GetAlpha());
-    CFont::PrintString(ScaleXKeepCentered(64.0f + SkyUI::GetMenuOffsetX()), ScaleY(64.0f), str);
+    CFont::PrintString(ScaleXKeepCentered(Settings::menuHooksLayout.actionPos.x + SkyUI::GetMenuOffsetX()), ScaleY(Settings::menuHooksLayout.actionPos.y), str);
 }
 
 void __cdecl Hooks::DrawBriefsHook(float, float y, wchar_t* str) {
-    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX()));
+    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX()));
     CFont::Details.m_Color.a = std::min(CFont::Details.m_Color.a, (uint8_t)SkyUI::GetAlpha());
     CFont::Details.m_DropColor.a = std::min(CFont::Details.m_DropColor.a, (uint8_t)SkyUI::GetAlpha());
 #if SKYUI_IS_LCS
     Skins::SetLCSFontStyle();
 #endif
-    CFont::PrintString(ScaleXKeepCentered(52.0f + SkyUI::GetMenuOffsetX()), y + ScaleY(38.0f + MENU_OFFSET_Y), str);
+    CFont::PrintString(ScaleXKeepCentered(Settings::menuHooksLayout.briefsOffset.x + SkyUI::GetMenuOffsetX()), y + ScaleY(Settings::menuHooksLayout.briefsOffset.y + MENU_OFFSET_Y), str);
 }
 
 void __cdecl Hooks::DrawLeftStringHook(float, float y, wchar_t* str) {
     int32_t action = 0;
 #if SKYUI_IS_LCS
-    float x = ScaleX(64.0f);
+    float x = ScaleX(Settings::menuHooksLayout.marginX);
 #else
     float center = 0.0f;
 #endif
@@ -92,7 +93,7 @@ void __cdecl Hooks::DrawLeftStringHook(float, float y, wchar_t* str) {
 #else
     if (CFont::Details.m_bCentre)
         center = 240.0f;
-    CFont::PrintString(ScaleXKeepCentered(64.0f + center + SkyUI::GetMenuOffsetX()), y, str);
+    CFont::PrintString(ScaleXKeepCentered(Settings::menuHooksLayout.marginX + center + SkyUI::GetMenuOffsetX()), y, str);
 #endif
 
     if (previousOrientation != -1)
@@ -105,9 +106,9 @@ void __cdecl Hooks::DrawRightStringHook(float, float y, wchar_t* str) {
     CFont::Details.m_DropColor.a = std::min(CFont::Details.m_DropColor.a, (uint8_t)SkyUI::GetAlpha());
 
 #if SKYUI_IS_LCS
-    CFont::PrintString(SCREEN_WIDTH - ScaleX(64.0f + SkyUI::GetMenuOffsetX()), y, str);
+    CFont::PrintString(SCREEN_WIDTH - ScaleX(Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX()), y, str);
 #else
-    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX()), y, str);
+    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX()), y, str);
 #endif
 
     if (previousOrientation != -1) {
@@ -123,7 +124,7 @@ void __cdecl Hooks::DrawCrimRaHook(float, float, wchar_t* str) {
     Skins::SetLCSFontStyle();
     str = UpperCase(str);
 #endif
-    CFont::PrintString(ScaleXKeepCentered(64.0f + SkyUI::GetMenuOffsetX()), ScaleY(52.0f + MENU_OFFSET_Y), str);
+    CFont::PrintString(ScaleXKeepCentered(Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX()), ScaleY(Settings::menuHooksLayout.crimRateY + MENU_OFFSET_Y), str);
 }
 
 void __cdecl Hooks::DrawRateHook(float, float, wchar_t* str) {
@@ -139,7 +140,7 @@ void __cdecl Hooks::DrawRateHook(float, float, wchar_t* str) {
     Skins::SetLCSFontStyle();
     str = UpperCase(str);
 #endif
-    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX() - 16.0f) - x, ScaleY(52.0f + MENU_OFFSET_Y), str);
+    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX() - Settings::menuHooksLayout.rateGapX) - x, ScaleY(Settings::menuHooksLayout.crimRateY + MENU_OFFSET_Y), str);
 }
 
 void __cdecl Hooks::DrawRate2Hook(float, float, wchar_t* str) {
@@ -150,29 +151,29 @@ void __cdecl Hooks::DrawRate2Hook(float, float, wchar_t* str) {
     Skins::SetLCSFontStyle();
     str = UpperCase(str);
 #endif
-    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX()), ScaleY(52.0f + MENU_OFFSET_Y), str);
+    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX()), ScaleY(Settings::menuHooksLayout.crimRateY + MENU_OFFSET_Y), str);
 }
 
 static void DrawStatStringCommon(float x, float y, wchar_t* str) {
-    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX()));
+    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX()));
     CFont::Details.m_Color.a = std::min(CFont::Details.m_Color.a, (uint8_t)SkyUI::GetAlpha());
     CFont::Details.m_DropColor.a = std::min(CFont::Details.m_DropColor.a, (uint8_t)SkyUI::GetAlpha());
 #if SKYUI_IS_LCS
     Skins::SetLCSFontStyle(true);
 #endif
-    CFont::PrintString(ScaleXKeepCentered(x), y + ScaleY(30.0f + MENU_OFFSET_Y), str);
+    CFont::PrintString(ScaleXKeepCentered(x), y + ScaleY(Settings::menuHooksLayout.statOffsetY + MENU_OFFSET_Y), str);
 }
 
 void __cdecl Hooks::DrawStatLeftHook(float, float y, wchar_t* str) {
-    DrawStatStringCommon(64.0f + SkyUI::GetMenuOffsetX(), y, str);
+    DrawStatStringCommon(Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX(), y, str);
 }
 
 void __cdecl Hooks::DrawStatRightHook(float, float y, wchar_t* str) {
-    DrawStatStringCommon(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX(), y, str);
+    DrawStatStringCommon(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.marginX + SkyUI::GetMenuOffsetX(), y, str);
 }
 
 void __cdecl Hooks::RedefineControlsRectHook(CRect const&, CRGBA const& col) {
-    CSprite2d::DrawRect(CRect(ScaleX(14.0f), ScaleY(34.0f), SCREEN_WIDTH - ScaleX(14.0f), SCREEN_HEIGHT - ScaleY(38.0f)), col);
+    CSprite2d::DrawRect(CRect(ScaleX(Settings::menuHooksLayout.redefineRectMargin.x), ScaleY(Settings::menuHooksLayout.redefineRectMargin.y), SCREEN_WIDTH - ScaleX(Settings::menuHooksLayout.redefineRectMargin.x), SCREEN_HEIGHT - ScaleY(Settings::menuHooksLayout.redefineRectBottomMargin)), col);
 }
 
 void __fastcall Hooks::ProcessButtonPressesHook(CMenuManager* _this, uint32_t) {
@@ -193,24 +194,24 @@ void __fastcall Hooks::ProcessButtonPressesHook(CMenuManager* _this, uint32_t) {
 
 void Hooks::ProcessMenuStringMidHook(plugin::patch::RegPack& regs) {
     int32_t i = *(int32_t*)(regs.esp + 0x408 + -0x3E8);
-    (*(const plugin::char_t**)(regs.esp + 0x408 + -0x3FC)) = SkyUI::ProcessMenuOptionsStrings((CMenuManager*)regs.ebp, i);
+    (*(const plugin::char_t**)(regs.esp + 0x408 + -0x3FC)) = MenuScreens::ProcessOptionStrings((CMenuManager*)regs.ebp, i);
 }
 
 #elif defined(GTAVC)
 
 void __cdecl Hooks::DrawHeaderHook(float, float, wchar_t* str) {
-    CFont::SetScale(ScaleX(1.0f), ScaleY(2.2f));
-    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 30.0f + SkyUI::GetMenuOffsetX()), ScaleY(32.0f), str);
+    CFont::SetScale(ScaleX(Settings::menuHooksLayout.headerScale.x), ScaleY(Settings::menuHooksLayout.headerScale.y));
+    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.headerPos.x + SkyUI::GetMenuOffsetX()), ScaleY(Settings::menuHooksLayout.headerPos.y), str);
 }
 
 void __cdecl Hooks::DrawHeaderShadowHook(float, float, wchar_t* str) {
-    CFont::SetScale(ScaleX(1.0f), ScaleY(2.2f));
-    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 36.0f + SkyUI::GetMenuOffsetX()), ScaleY(36.0f), str);
+    CFont::SetScale(ScaleX(Settings::menuHooksLayout.headerScale.x), ScaleY(Settings::menuHooksLayout.headerScale.y));
+    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.headerShadowPos.x + SkyUI::GetMenuOffsetX()), ScaleY(Settings::menuHooksLayout.headerShadowPos.y), str);
 }
 
 void __cdecl Hooks::DrawActionHook(float, float, wchar_t* str) {
-    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 64.0f + SkyUI::GetMenuOffsetX()));
-    CFont::PrintString(ScaleXKeepCentered(92.0f + SkyUI::GetMenuOffsetX()), ScaleY(92.0f), str);
+    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.actionWrapMargin + SkyUI::GetMenuOffsetX()));
+    CFont::PrintString(ScaleXKeepCentered(Settings::menuHooksLayout.actionPos.x + SkyUI::GetMenuOffsetX()), ScaleY(Settings::menuHooksLayout.actionPos.y), str);
 }
 
 void __cdecl Hooks::DrawLeftStringHook(float x, float y, wchar_t* str) {
@@ -223,30 +224,30 @@ void __cdecl Hooks::DrawLeftStringHook(float x, float y, wchar_t* str) {
 }
 
 void __cdecl Hooks::DrawRightStringHook(float, float y, wchar_t* str) {
-    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 84.0f + SkyUI::GetMenuOffsetX()), y, str);
+    CFont::PrintString(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.rightStringMargin + SkyUI::GetMenuOffsetX()), y, str);
 }
 
 static void DrawVCStatStringCommon(float x, float y, wchar_t* str) {
-    CFont::SetScale(ScaleX(0.43f), ScaleY(0.75f));
+    CFont::SetScale(ScaleX(Settings::menuHooksLayout.statScale.x), ScaleY(Settings::menuHooksLayout.statScale.y));
     CFont::PrintString(ScaleXKeepCentered(x), y, str);
 }
 
 void __cdecl Hooks::DrawStatLeftStringHook(float, float y, wchar_t* str) {
-    DrawVCStatStringCommon(110.0f + SkyUI::GetMenuOffsetX(), y, str);
+    DrawVCStatStringCommon(Settings::menuHooksLayout.statMarginX + SkyUI::GetMenuOffsetX(), y, str);
 }
 
 void __cdecl Hooks::DrawStatRightStringHook(float, float y, wchar_t* str) {
-    DrawVCStatStringCommon(DEFAULT_SCREEN_WIDTH - 110.0f + SkyUI::GetMenuOffsetX(), y, str);
+    DrawVCStatStringCommon(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.statMarginX + SkyUI::GetMenuOffsetX(), y, str);
 }
 
 void __cdecl Hooks::DrawBriefsHook(float, float y, wchar_t* str) {
-    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 82.0f + SkyUI::GetMenuOffsetX()));
+    CFont::SetWrapx(ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::menuHooksLayout.briefsWrapMargin + SkyUI::GetMenuOffsetX()));
     CFont::Details.m_Color.a = std::min<unsigned int>(CFont::Details.m_Color.a, SkyUI::GetAlpha());
     CFont::Details.m_DropColor.a = std::min<unsigned int>(CFont::Details.m_DropColor.a, SkyUI::GetAlpha());
 #if SKYUI_IS_LCS
     Skins::SetLCSFontStyle();
 #endif
-    CFont::PrintString(ScaleXKeepCentered(92.0f + SkyUI::GetMenuOffsetX()), y, str);
+    CFont::PrintString(ScaleXKeepCentered(Settings::menuHooksLayout.briefsX + SkyUI::GetMenuOffsetX()), y, str);
 }
 
 void __fastcall Hooks::UserInputHook(CMenuManager* _this, uint32_t) {
@@ -263,7 +264,7 @@ void __fastcall Hooks::UserInputHook(CMenuManager* _this, uint32_t) {
 
 void Hooks::ProcessMenuStringMidHook(plugin::patch::RegPack& regs) {
     int32_t i = *(int32_t*)(&regs.eax);
-    (*(const plugin::char_t**)(&regs.ebx)) = SkyUI::ProcessMenuOptionsStrings((CMenuManager*)regs.ebp, i);
+    (*(const plugin::char_t**)(&regs.ebx)) = MenuScreens::ProcessOptionStrings((CMenuManager*)regs.ebp, i);
 }
 
 #elif defined(GTASA)
@@ -495,16 +496,8 @@ void Hooks::PadUpdateHook() {
 }
 
 const plugin::char_t* __fastcall Hooks::MenuEntryTextGetHook(CText* text, void*, const char* key) {
-    static const char* const padLabels[] = {
-        "CONTROLLER PAD",
-        "MANETTE",
-        "CONTROLLER PAD",
-        "PANNELLO DI CONTROLLO",
-        "PANEL CONTROLADOR"
-    };
     const auto* nativeDelete = NativePages::DeletePageText(key);
     CMenuScreen* controllerScreens = nullptr;
-    int language = 0;
 
     if (nativeDelete)
         return nativeDelete;
@@ -524,9 +517,7 @@ const plugin::char_t* __fastcall Hooks::MenuEntryTextGetHook(CText* text, void*,
         if (controllerScreens &&
             controllerScreens[SkyUI::MENUPAGE_CONTROLLER_PS2].m_aEntries[0].m_nAction ==
                 SkyUI::MENUACTION_SKYUI_CONTROLLER_TYPE) {
-            language = FrontEndMenuManager.m_nPrefsLanguage;
-            if (language < 0 || language > 4) language = 0;
-            return padLabels[language];
+            return GXTConfig::Get("SK_CPAD");
         }
     }
 
@@ -563,7 +554,7 @@ void Hooks::ProcessMenuStringMidHook(plugin::patch::RegPack& regs) {
 
     if (!SkyUI::KnownMenu(menu))
         return;
-    if (const auto* str = SkyUI::ProcessMenuOptionsStrings(menu, i))
+    if (const auto* str = MenuScreens::ProcessOptionStrings(menu, i))
         regs.esi = reinterpret_cast<uintptr_t>(str);
 }
 
@@ -605,7 +596,7 @@ void Hooks::ProcessMenuValueMidHook(plugin::patch::RegPack& regs) {
     graphicsAspectValue = (page == MENUPAGE_DISPLAY_ADVANCED && action == SkyUI::MENUACTION_SKYUI_ASPECT);
 
     if (languageValue || controllerValue || graphicsAspectValue)
-        regs.esi = reinterpret_cast<uintptr_t>(SkyUI::ProcessMenuOptionsStrings(menu, i));
+        regs.esi = reinterpret_cast<uintptr_t>(MenuScreens::ProcessOptionStrings(menu, i));
 }
 
 void __cdecl Hooks::CaptureControlsActionLabelHook(float x, float y, const char* text) {
@@ -638,7 +629,7 @@ void __cdecl Hooks::CaptureControlsActionLabelHook(float x, float y, const char*
 
 void __cdecl Hooks::DrawControlsSelectedRowHook(CRect const& rect, CRGBA const& col) {
     CRect paddedRect = rect;
-    const float verticalPadding = ScaleY(3.0f);
+    const float verticalPadding = ScaleY(Settings::menuHooksLayout.controlsRowPaddingY);
     const float centerY = (rect.top + rect.bottom) * 0.5f;
     int selectedIndex = -1;
     float bestDistance = 100000.0f;
@@ -664,7 +655,7 @@ void __cdecl Hooks::DrawControlsSelectedRowHook(CRect const& rect, CRGBA const& 
 
     if (selectedIndex >= 0 && bestDistance <= 18.0f) {
         const auto& label = controlsLabelsV6[selectedIndex];
-        CFont::SetScale(ScaleX(0.4f), ScaleY(0.6f));
+        CFont::SetScale(ScaleX(Settings::menuHooksLayout.controlsRowLabelScale.x), ScaleY(Settings::menuHooksLayout.controlsRowLabelScale.y));
         CFont::SetFontStyle(2);
         CFont::SetEdge(2);
         CFont::SetDropColor(CRGBA(0, 0, 0, 255));
@@ -708,9 +699,9 @@ static bool IsNativeDialogOkConfirmed(CMenuManager* _this) {
     const float mx = static_cast<float>(_this->m_nMousePosX);
     const float my = static_cast<float>(_this->m_nMousePosY);
     const bool overOk = click &&
-        mx >= SCREEN_WIDTH * 0.5f - ScaleX(100.0f) &&
-        mx <= SCREEN_WIDTH * 0.5f + ScaleX(100.0f) &&
-        my >= ScaleY(225.0f) && my <= ScaleY(290.0f);
+        mx >= SCREEN_WIDTH * 0.5f - ScaleX(Settings::menuHooksLayout.dialogOkHalfWidth) &&
+        mx <= SCREEN_WIDTH * 0.5f + ScaleX(Settings::menuHooksLayout.dialogOkHalfWidth) &&
+        my >= ScaleY(Settings::menuHooksLayout.dialogOkYRange.x) && my <= ScaleY(Settings::menuHooksLayout.dialogOkYRange.y);
 
     return Input::GetEnter() || Input::GetEsc() || Input::GetEscGamePadOnly() || overOk;
 }
@@ -744,13 +735,7 @@ void __fastcall Hooks::UserInputHook(CMenuManager* _this, uint32_t) {
     if (NativePages::IsCameraSuccessPage(_this)) {
         if (IsNativeDialogOkConfirmed(_this)) {
             AudioEngine.ReportFrontendAudioEvent(SkyUI::FE_SOUND_ENTER, 0.0f, 1.0f);
-            Gallery::cameraPreviewSaveSuccessActive = false;
-            Gallery::cameraPreviewActive = false;
-            Gallery::cameraPreviewPending = false;
-            Gallery::cameraPreviewStartupRequested = false;
-            Gallery::cameraPreviewOpenedFrontend = false;
-            Gallery::cameraPreviewPendingPath.clear();
-            Gallery::cameraSaveConfirmPath.clear();
+            Gallery::ResetCameraPreviewState();
             SkyUI::ChangeState(SkyUI::STATE_CLOSING);
             _this->RequestFrontEndShutDown();
             SkyUI::ClearInput();
@@ -784,7 +769,7 @@ void __fastcall Hooks::UserInputHook(CMenuManager* _this, uint32_t) {
             AudioEngine.ReportFrontendAudioEvent(SkyUI::FE_SOUND_SWITCH, 0.0f, 1.0f);
             return;
         }
-        if (_this->m_bShowMouse && Input::GetLMB() && _this->m_nMousePosY >= ScaleY(398.0f))
+        if (_this->m_bShowMouse && Input::GetLMB() && _this->m_nMousePosY >= ScaleY(Settings::menuHooksLayout.footerGuardY))
             return;
         _this->UserInput();
         return;
@@ -912,7 +897,7 @@ void Hooks::OnShutdownRw() {
 
 void Hooks::OnGameProcess() {
 #ifdef GTASA
-    static bool v249InstallAttempted = GetPrivateProfileIntA("DIAG", "SkipPadHook", 0, skyMenuOptions.path.c_str()) != 0;
+    static bool v249InstallAttempted = GetPrivateProfileIntA("DIAG", "SkipPadHook", 0, Settings::iniPath.c_str()) != 0;
     const DWORD now = GetTickCount();
     const CPad* pad = CPad::GetPad(0);
     const bool inGameplay =
@@ -979,7 +964,6 @@ void Hooks::OnProcessBefore(CMenuManager* _this) {
     int32_t requestedTab = -1, i = 0;
     float mx = 0.0f, my = 0.0f, newMx = 0.0f, newMy = 0.0f;
 
-    Map::ProbeBeforeProcess(_this);
     Map::PadZoomBeforeProcess(_this);
     Map::ApplyWsfHooks(_this->m_bMenuActive && _this->m_nCurrentMenuPage == MENUPAGE_MAP &&
         Map::skyMapZoomEnabled && Map::skyMapZoomOwnInput &&
@@ -1063,8 +1047,8 @@ void Hooks::OnProcessBefore(CMenuManager* _this) {
             if (!SkyUI::saveTabHitboxesValid[i] || !Renderer::IsTabAvailable(_this, i))
                 continue;
             const CRect& r = SkyUI::saveTabHitboxes[i];
-            const float marginX = ScaleX(4.0f);
-            const float marginY = ScaleY(5.0f);
+            const float marginX = ScaleX(Settings::menuHooksLayout.saveTabHitMargin.x);
+            const float marginY = ScaleY(Settings::menuHooksLayout.saveTabHitMargin.y);
             const bool hitCurrent = mx >= r.left - marginX && mx <= r.right + marginX && my >= r.top - marginY && my <= r.bottom + marginY;
             const bool hitLatest = newMx >= r.left - marginX && newMx <= r.right + marginX && newMy >= r.top - marginY && newMy <= r.bottom + marginY;
             if (hitCurrent || hitLatest) {
@@ -1074,8 +1058,8 @@ void Hooks::OnProcessBefore(CMenuManager* _this) {
         }
 
         insideFooter =
-            (my >= ScaleY(403.0f) && my <= ScaleY(463.0f)) ||
-            (newMy >= ScaleY(403.0f) && newMy <= ScaleY(463.0f));
+            (my >= ScaleY(Settings::menuHooksLayout.saveFooterYRange.x) && my <= ScaleY(Settings::menuHooksLayout.saveFooterYRange.y)) ||
+            (newMy >= ScaleY(Settings::menuHooksLayout.saveFooterYRange.x) && newMy <= ScaleY(Settings::menuHooksLayout.saveFooterYRange.y));
 
         if (SkyUI::saveTabCapturedMouse != -1) {
             SkyUI::saveTabInputBlockedFrame = true;
@@ -1137,7 +1121,6 @@ void Hooks::OnProcessAfter(CMenuManager* _this) {
     int scope = 0;
     CPad* pad = nullptr;
 
-    Map::ProbeAfterProcess(_this);
     NativePages::ClampDeleteSelection(_this);
 
     if (NativePages::deleteTestPageId >= 0 &&
@@ -1410,9 +1393,8 @@ static void RedirectVerifiedCalls(const uintptr_t* addresses, size_t count, uint
 }
 #endif
 
-// Installs all game-specific frontend patches, inline hooks, mid-hooks, and lifecycle event handlers.
-void Hooks::Install() {
 #if defined(GTA3)
+void Hooks::MenuHooksIII() {
     static uint8_t boundcol[] = { 255, 255, 255, 255 };
     static float redefineVal = 0.5f;
 
@@ -1518,8 +1500,10 @@ void Hooks::Install() {
 
     InstallPreservingHook(0x47B59C, {0x03, 0x44, 0x24, 0x38, 0x8B, 0x90, 0x58, 0x19, 0x61, 0x00}, Hooks::ProcessMenuStringMidHook);
     plugin::patch::RedirectCall(0x4852FC, Hooks::ProcessButtonPressesHook);
+}
 
 #elif defined(GTAVC)
+void Hooks::MenuHooksVC() {
     const float yoff = 0.85f;
     static float f = 0.71651787f * yoff;
 
@@ -1584,8 +1568,10 @@ void Hooks::Install() {
     InstallPreservingHook(0x49E72E, {0x89, 0xD1, 0x8D, 0x04, 0xD1}, Hooks::ProcessMenuStringMidHook);
     plugin::patch::RedirectCall(0x49A03C, Hooks::UserInputHook);
     Hooks::onDrawRedefinePage.before += OnDrawRedefinePageBefore;
+}
 
 #elif defined(GTASA)
+void Hooks::MenuHooksSA() {
     const uint8_t* skyNativeMapBorder = reinterpret_cast<const uint8_t*>(0x5757B3);
     const uintptr_t frameCalls[] = { 0x575BF6, 0x575C40, 0x575C84, 0x575CCE, 0x575D1F, 0x575D6F, 0x575DC2, 0x575E12 };
     const uintptr_t gridCalls[] = { 0x588284, 0x5882DB };
@@ -1611,7 +1597,7 @@ void Hooks::Install() {
     }
 
     // Native grey overview-map border NOP
-    if (skyMenuOptions.mapBorderEnabled &&
+    if (Settings::map.borderEnabled &&
         skyNativeMapBorder[0] == 0xE8 && skyNativeMapBorder[1] == 0xA8 &&
         skyNativeMapBorder[2] == 0x23 && skyNativeMapBorder[3] == 0x1B &&
         skyNativeMapBorder[4] == 0x00) {
@@ -1692,10 +1678,21 @@ void Hooks::Install() {
         plugin::patch::RedirectCall(0x57EAD7, Hooks::DrawControlsSelectedRowHook);
     }
 
-    if (skyMenuOptions.ps2TripSkip && *reinterpret_cast<const uint8_t*>(0x58A1F3) == 0xE8 &&
+    if (Settings::ui.ps2TripSkip && *reinterpret_cast<const uint8_t*>(0x58A1F3) == 0xE8 &&
         0x58A1F8 + *reinterpret_cast<const int32_t*>(0x58A1F4) == 0x728350) {
         plugin::patch::RedirectCall(0x58A1F3, Hooks::DrawTripSkipSpriteHook);
     }
+}
+#endif
+
+// Installs all game-specific frontend patches, inline hooks, mid-hooks, and lifecycle event handlers.
+void Hooks::Install() {
+#if defined(GTA3)
+    MenuHooksIII();
+#elif defined(GTAVC)
+    MenuHooksVC();
+#elif defined(GTASA)
+    MenuHooksSA();
 #endif
 
     // Common lifecycle & menu event hooks

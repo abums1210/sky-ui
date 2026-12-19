@@ -46,8 +46,8 @@ static void StripInputPrefix(const wchar_t* text, std::wstring& out) {
 }
 #endif
 
-static float TextStartGap(const SkyMenuOptions::HelperPromptLayout& layout) {
-    return HelpPrompts::VisibleTextGap() + 2.0f + ScaleX(layout.spriteOffsetX);
+static float TextStartGap(const SettingsHelperPromptLayout& layout) {
+    return HelpPrompts::VisibleTextGap() + 2.0f + ScaleX(layout.spriteOffset.x);
 }
 
 static float LabelLeadPad(const plugin::char_t* label) {
@@ -92,14 +92,14 @@ static bool ApplyGallerySaveOverride(const std::string& key, float& anchorX, flo
 #ifdef GTASA
     if (key == "FE_HLPW" &&
         FrontEndMenuManager.m_nCurrentMenuPage == SkyUI::MENUPAGE_GALLERY &&
-        skyMenuOptions.tileGallery && !Gallery::galleryFullView) {
+        Settings::gallery.tileGallery && !Gallery::galleryFullView) {
         return false;
     }
 
     if (key == "FE_HLPW" &&
         FrontEndMenuManager.m_nCurrentMenuPage == SkyUI::MENUPAGE_GALLERY &&
         SkyUI::currentInput == SkyUI::INPUT_STANDARD &&
-        (!skyMenuOptions.tileGallery || Gallery::galleryFullView)) {
+        (!Settings::gallery.tileGallery || Gallery::galleryFullView)) {
         anchorX = std::max(ScaleX(20.0f), SCREEN_WIDTH * 0.5f - ScaleX(262.0f));
         anchorX += ScaleX(Gallery::galleryTopSave.x);
         y = ScaleY(100.0f + Gallery::galleryTopSave.y);
@@ -132,7 +132,7 @@ static bool RenderPromptRow(
     float iconWidth = 0.0f, iconHeight = 0.0f, iconGap = 0.0f, textGap = 0.0f;
     float labelWidth = 0.0f, iconsWidth = 0.0f, totalWidth = 0.0f, drawX = 0.0f, iconY = 0.0f;
     int32_t n = 0, spriteIdx = 0;
-    const SkyMenuOptions::HelperPromptLayout* promptLayout = nullptr;
+    const SettingsHelperPromptLayout* promptLayout = nullptr;
 
     if ((!spriteIndices && !standaloneSprite) || spriteCount <= 0 || (drawLabel && !label))
         return false;
@@ -141,10 +141,10 @@ static bool RenderPromptRow(
     mapUiProportional =
         (FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP && SkyUI::currentInput == SkyUI::INPUT_STANDARD);
     promptLayout = mapUiProportional
-        ? &skyMenuOptions.bigMapHelperLayout
-        : &skyMenuOptions.PromptLayout(key == "SK_MODL");
-    iconWidth = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * promptLayout->spriteScaleX;
-    iconHeight = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * promptLayout->spriteScaleY;
+        ? &Settings::bigMapHelperLayout
+        : &Settings::PromptLayout(key == "SK_MODL");
+    iconWidth = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * promptLayout->spriteScale.x;
+    iconHeight = ScaleY(HelpPrompts::SKY_HELPER_SPRITE_SIZE) * promptLayout->spriteScale.y;
     mapScrollHelp =
         FrontEndMenuManager.m_nCurrentMenuPage == MENUPAGE_MAP &&
         (key == "FE_HLPO" || key == "FE_HLPF");
@@ -154,9 +154,9 @@ static bool RenderPromptRow(
     textGap = TextStartGap(*promptLayout);
 
     CFont::SetScaleForCurrentlanguage(
-        mapUiProportional ? ScaleY(promptLayout->textScaleX * skyMenuOptions.helpScale)
-                          : ScaleX(promptLayout->textScaleX * skyMenuOptions.helpScale),
-        ScaleY(promptLayout->textScaleY * skyMenuOptions.helpScale));
+        mapUiProportional ? ScaleY(promptLayout->textScale.x * Settings::ui.helpScale)
+                          : ScaleX(promptLayout->textScale.x * Settings::ui.helpScale),
+        ScaleY(promptLayout->textScale.y * Settings::ui.helpScale));
 
     galleryTopSaveLabel =
         key == "FE_HLPW" &&
@@ -180,13 +180,13 @@ static bool RenderPromptRow(
     (void)mapScrollHelp;
     (void)galleryTopSaveLabel;
     (void)extraDirectionalGap;
-    promptLayout = &skyMenuOptions.PromptLayout(false);
-    iconWidth = ScaleY(12.0f * skyMenuOptions.helpScale);
-    iconHeight = ScaleY(12.0f * skyMenuOptions.helpScale);
-    iconGap = ScaleX(2.0f);
-    textGap = drawLabel ? (ScaleX(3.0f) + LabelLeadPad(label)) : 0.0f;
+    promptLayout = &Settings::PromptLayout(false);
+    iconWidth = ScaleY(12.0f * Settings::ui.helpScale) * promptLayout->spriteScale.x;
+    iconHeight = ScaleY(12.0f * Settings::ui.helpScale) * promptLayout->spriteScale.y;
+    iconGap = ScaleX(promptLayout->spriteGap);
+    textGap = drawLabel ? (ScaleX(promptLayout->spriteTextGap) + LabelLeadPad(label)) : 0.0f;
     labelWidth = drawLabel ? CFont::GetStringWidth(label, true) : 0.0f;
-    iconY = y + ScaleY(1.0f);
+    iconY = y + ScaleY(promptLayout->spriteOffset.y);
 #endif
 
     iconsWidth = (iconWidth * static_cast<float>(spriteCount)) +
@@ -390,7 +390,7 @@ static void SyncPagePrompts(CMenuManager* _this, int32_t pageId) {
             if (!_this->m_bGameNotLoaded || Gallery::cameraPreviewActive)
                 HelpPrompts::AddHelpPrompts(pageId, HELP_ALIGN_LEFT, "FE_HLPE");
             if (SkyUI::modLoader && _this->m_nCurrentMenuPage == MENUPAGE_NEW_GAME)
-                HelpPrompts::AddHelpPrompts(pageId, skyMenuOptions.modloaderPromptRight ? HELP_ALIGN_RIGHT : HELP_ALIGN_LEFT, "SK_MODL");
+                HelpPrompts::AddHelpPrompts(pageId, Settings::modloaderHelperLayout.promptRight ? HELP_ALIGN_RIGHT : HELP_ALIGN_LEFT, "SK_MODL");
             HelpPrompts::AddHelpPrompts(pageId, HELP_ALIGN_RIGHT, "FE_HLPG");
             return;
         }
@@ -433,8 +433,8 @@ static void SyncPagePrompts(CMenuManager* _this, int32_t pageId) {
                     HelpPrompts::AddHelpPrompts(pageId, HELP_ALIGN_LEFT, "SK_GDEL");
                 if (Gallery::numGalleryPhotos > 1)
                     HelpPrompts::AddHelpPrompts(pageId, HELP_ALIGN_RIGHT, Gallery::galleryFullView ? "FE_HLPI" : "FE_HLPG");
-                if (skyMenuOptions.galleryHelperEnabled && Gallery::galleryShowSaveHelper &&
-                    (!skyMenuOptions.tileGallery || Gallery::galleryFullView))
+                if (Settings::gallery.helperEnabled && Gallery::galleryShowSaveHelper &&
+                    (!Settings::gallery.tileGallery || Gallery::galleryFullView))
                     HelpPrompts::AddHelpPrompts(pageId, HELP_ALIGN_RIGHT, "FE_HLPW");
             }
             return;
@@ -499,13 +499,13 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
         CFont::SetDropShadowPosition(0);
 
 #if defined(GTA3) && !SKYUI_IS_LCS
-        CFont::SetScale(ScaleX(0.38f * skyMenuOptions.helpScale), ScaleY(0.64f * skyMenuOptions.helpScale));
+        CFont::SetScale(ScaleX(Settings::helperLayout.textScale.x * Settings::ui.helpScale), ScaleY(Settings::helperLayout.textScale.y * Settings::ui.helpScale));
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha()));
         CFont::SetColor(CRGBA(0, 0, 0, SkyUI::GetAlpha()));
         CFont::SetFontStyle(0);
-        startx = ScaleXKeepCentered(50.0f + SkyUI::GetMenuOffsetX());
-        rowStep = spacing;
-        baselineY = (DEFAULT_SCREEN_HEIGHT - 94.0f) + rowStep * 2.0f;
+        startx = ScaleXKeepCentered(Settings::helperLeftX + SkyUI::GetMenuOffsetX());
+        rowStep = Settings::helperRowSpacing;
+        baselineY = Settings::helperStartY + rowStep * 2.0f;
         for (const auto& item : *items) {
             if (item.desc.empty()) continue;
             if (item.align == HELP_ALIGN_LEFT) ++leftTotal;
@@ -514,14 +514,13 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
         }
 #elif SKYUI_IS_LCS
         CFont::SetDropShadowPosition(0);
-        CFont::SetScale(ScaleX(0.4f * skyMenuOptions.helpScale), ScaleY(0.9f * skyMenuOptions.helpScale));
+        CFont::SetScale(ScaleX(Settings::helperLayout.textScale.x * Settings::ui.helpScale), ScaleY(Settings::helperLayout.textScale.y * Settings::ui.helpScale));
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha(255)));
         CFont::SetColor(CRGBA(255, 255, 255, SkyUI::GetAlpha(255)));
         CFont::SetFontStyle(0);
-        startx = ScaleX(26.0f + SkyUI::GetMenuOffsetX());
-        spacing += 8.0f;
-        rowStep = spacing;
-        baselineY = (DEFAULT_SCREEN_HEIGHT - 74.0f) + rowStep;
+        startx = ScaleX(Settings::helperLeftX + SkyUI::GetMenuOffsetX());
+        rowStep = Settings::helperRowSpacing;
+        baselineY = Settings::helperStartY + rowStep;
         for (const auto& item : *items) {
             if (item.desc.empty()) continue;
             if (item.align == HELP_ALIGN_LEFT) ++leftTotal;
@@ -529,25 +528,26 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
             else ++rightTotal;
         }
 #elif defined(GTAVC)
-        CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale), ScaleY(0.78f * skyMenuOptions.helpScale));
+        CFont::SetScale(ScaleX(Settings::helperLayout.textScale.x * Settings::ui.helpScale), ScaleY(Settings::helperLayout.textScale.y * Settings::ui.helpScale));
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha(255)));
         CFont::SetColor(CRGBA(0, 0, 0, SkyUI::GetAlpha(255)));
         CFont::SetFontStyle(1);
-        startx = ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 96.0f + SkyUI::GetMenuOffsetX());
-        starty = ScaleY(DEFAULT_SCREEN_HEIGHT - 148.0f);
+        startx = ScaleXKeepCentered(Settings::helperLeftX + SkyUI::GetMenuOffsetX());
+        starty = ScaleY(Settings::helperStartY);
+        spacing = Settings::helperRowSpacing;
         CFont::SetRightJustifyOn();
         if (items->size() >= 5)
-            spacing = 12.0f;
+            spacing = Settings::helperRowSpacing * 0.75f;
 #elif defined(GTASA)
         CFont::SetDropShadowPosition(1);
-        CFont::SetScale(ScaleY(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
-        CFont::SetScaleForCurrentlanguage(ScaleY(0.35f * skyMenuOptions.helpScale), ScaleY(0.95f * skyMenuOptions.helpScale));
+        CFont::SetScale(ScaleY(0.35f * Settings::ui.helpScale), ScaleY(0.95f * Settings::ui.helpScale));
+        CFont::SetScaleForCurrentlanguage(ScaleY(0.35f * Settings::ui.helpScale), ScaleY(0.95f * Settings::ui.helpScale));
         CFont::SetDropColor(CRGBA(0, 0, 0, SkyUI::GetAlpha(255)));
         CFont::SetColor(CRGBA(150, 150, 150, SkyUI::GetAlpha(255)));
         CFont::SetFontStyle(FONT_MENU);
-        spacing = skyMenuOptions.helperRowSpacing;
+        spacing = Settings::helperRowSpacing;
         rowStep = spacing + 3.898f;
-        baselineY = skyMenuOptions.helperStartY + rowStep;
+        baselineY = Settings::helperStartY + rowStep;
         for (const auto& item : *items) {
             if (item.desc.empty()) continue;
             if (item.desc == "SK_MODL" &&
@@ -581,25 +581,25 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
                             : false)
                         : DrawButtonPrompts(PROMPT_KEYBOARD, item.inputKey, startx, y, true, false);
                 if (!promptDrawn) {
-                    inputStr = SkyUI::GetHelpPrompt(item.inputKey);
-                    CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale), ScaleY(0.78f * skyMenuOptions.helpScale));
-                    columnWidth = ScaleX(96.0f);
+                    inputStr = HelpPrompts::GetHelpPrompt(item.inputKey);
+                    CFont::SetScale(ScaleX(Settings::helperLayout.textScale.x * Settings::ui.helpScale), ScaleY(Settings::helperLayout.textScale.y * Settings::ui.helpScale));
+                    columnWidth = ScaleX(Settings::helperRightMargin);
                     naturalWidth = CFont::GetStringWidth(inputStr, true);
                     if (naturalWidth > columnWidth)
-                        CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.78f * skyMenuOptions.helpScale));
+                        CFont::SetScale(ScaleX(Settings::helperLayout.textScale.x * Settings::ui.helpScale) * columnWidth / naturalWidth, ScaleY(Settings::helperLayout.textScale.y * Settings::ui.helpScale));
                     offset = CFont::GetStringWidth(inputStr, true);
                     CFont::PrintString(startx - offset, y, inputStr);
                 }
             }
 
             if (!item.desc.empty()) {
-                descStr = SkyUI::GetHelpPrompt(item.desc);
-                CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale), ScaleY(0.78f * skyMenuOptions.helpScale));
+                descStr = HelpPrompts::GetHelpPrompt(item.desc);
+                CFont::SetScale(ScaleX(Settings::helperLayout.textScale.x * Settings::ui.helpScale), ScaleY(Settings::helperLayout.textScale.y * Settings::ui.helpScale));
                 columnWidth = ScaleX(62.0f);
                 naturalWidth = CFont::GetStringWidth(descStr, true);
                 if (naturalWidth > columnWidth)
-                    CFont::SetScale(ScaleX(0.40f * skyMenuOptions.helpScale) * columnWidth / naturalWidth, ScaleY(0.78f * skyMenuOptions.helpScale));
-                CFont::PrintString(startx + ScaleX(8.0f), y, descStr);
+                    CFont::SetScale(ScaleX(Settings::helperLayout.textScale.x * Settings::ui.helpScale) * columnWidth / naturalWidth, ScaleY(Settings::helperLayout.textScale.y * Settings::ui.helpScale));
+                CFont::PrintString(startx + ScaleX(Settings::helperLayout.spriteTextGap), y, descStr);
             }
 
             ++rowIdx;
@@ -628,9 +628,9 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
             } else {
                 rowFromBottom = rightTotal - 1 - rightIdx++;
 #if SKYUI_IS_LCS
-                x = SCREEN_WIDTH - ScaleX(40.0f);
+                x = SCREEN_WIDTH - ScaleX(Settings::helperRightMargin);
 #else
-                x = ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - 50.0f + SkyUI::GetMenuOffsetX());
+                x = ScaleXKeepCentered(DEFAULT_SCREEN_WIDTH - Settings::helperRightMargin + SkyUI::GetMenuOffsetX());
 #endif
                 orientRight = true;
             }
@@ -653,7 +653,7 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
                         : false)
                     : DrawButtonPrompts(PROMPT_KEYBOARD, item.desc, x, y, orientRight, true);
             if (!promptDrawn) {
-                str = SkyUI::GetHelpPrompt(item.desc);
+                str = HelpPrompts::GetHelpPrompt(item.desc);
                 if (orientRight)
                     offset = CFont::GetStringWidth(str, true);
                 CFont::PrintString(x - offset, y, str);
@@ -678,7 +678,7 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
 
             if (item.align == HELP_ALIGN_LEFT) {
                 rowFromBottom = leftTotal - 1 - leftIdx++;
-                x = ScaleX(skyMenuOptions.helperLeftX);
+                x = ScaleX(Settings::helperLeftX);
                 orientRight = false;
             } else if (item.align == HELP_ALIGN_MIDDLE) {
                 rowFromBottom = midTotal - 1 - midIdx++;
@@ -686,13 +686,13 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
                 orientRight = false;
             } else {
                 rowFromBottom = rightTotal - 1 - rightIdx++;
-                x = ScaleXFromRight(skyMenuOptions.helperRightMargin);
+                x = ScaleXFromRight(Settings::helperRightMargin);
                 orientRight = true;
             }
 
             y = ScaleY(baselineY - rowStep * static_cast<float>(rowFromBottom));
 
-            const auto& promptLayout = skyMenuOptions.PromptLayout(item.desc == "SK_MODL");
+            const auto& promptLayout = Settings::PromptLayout(item.desc == "SK_MODL");
 
             navigationHelper =
                 item.desc == "FE_HLPG" ||
@@ -716,14 +716,14 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
 
             str = GetHelperText(item.desc);
             CFont::SetScaleForCurrentlanguage(
-                ScaleY(promptLayout.textScaleX * skyMenuOptions.helpScale),
-                ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
-            columnWidth = ScaleX(110.0f);
+                ScaleY(promptLayout.textScale.x * Settings::ui.helpScale),
+                ScaleY(promptLayout.textScale.y * Settings::ui.helpScale));
+            columnWidth = ScaleX(promptLayout.columnWidth);
             naturalWidth = CFont::GetStringWidth(str, true);
             if (_this->m_nCurrentMenuPage != MENUPAGE_MAP && naturalWidth > columnWidth) {
                 CFont::SetScaleForCurrentlanguage(
-                    ScaleY(promptLayout.textScaleX * skyMenuOptions.helpScale) * columnWidth / naturalWidth,
-                    ScaleY(promptLayout.textScaleY * skyMenuOptions.helpScale));
+                    ScaleY(promptLayout.textScale.x * Settings::ui.helpScale) * columnWidth / naturalWidth,
+                    ScaleY(promptLayout.textScale.y * Settings::ui.helpScale));
             }
             if (orientRight)
                 offset = CFont::GetStringWidth(str, true);
@@ -738,20 +738,21 @@ void HelpPrompts::DisplayHelpPrompts(CMenuManager* _this) {
 void HelpPrompts::DrawTrapezoid() {
         CMenuPoly pos = {};
         CMenuPoly pos2 = {};
+        const SettingsTrapezoidLayout& tz = Settings::trapezoidLayout;
 
-        pos.x1 = ScaleXKeepCentered(434.0f + SkyUI::GetMenuOffsetX());    pos.x2 = ScaleXKeepCentered(614.0f + SkyUI::GetMenuOffsetX());
-        pos.y1 = ScaleY(332.0f);                pos.y2 = ScaleY(322.0f);
+        pos.x1 = ScaleXKeepCentered(tz.topLeft.x + SkyUI::GetMenuOffsetX());    pos.x2 = ScaleXKeepCentered(tz.topRight.x + SkyUI::GetMenuOffsetX());
+        pos.y1 = ScaleY(tz.topLeft.y);                                         pos.y2 = ScaleY(tz.topRight.y);
 
-        pos.x3 = ScaleXKeepCentered(440.0f + SkyUI::GetMenuOffsetX());    pos.x4 = ScaleXKeepCentered(628.0f + SkyUI::GetMenuOffsetX());
-        pos.y3 = ScaleY(394.0f);                pos.y4 = ScaleY(404.0f);
+        pos.x3 = ScaleXKeepCentered(tz.bottomLeft.x + SkyUI::GetMenuOffsetX()); pos.x4 = ScaleXKeepCentered(tz.bottomRight.x + SkyUI::GetMenuOffsetX());
+        pos.y3 = ScaleY(tz.bottomLeft.y);                                      pos.y4 = ScaleY(tz.bottomRight.y);
 
         SkyUI::Translate(pos);
 
         pos2 = pos;
-        SkyUI::Scale(pos2, 4.0f);
+        SkyUI::Scale(pos2, tz.borderScale);
         Draw2DPolygon(pos2.x1, pos2.y1, pos2.x2, pos2.y2, pos2.x3, pos2.y3, pos2.x4, pos2.y4, CRGBA(0, 0, 0, SkyUI::GetAlpha()));
 
-        Draw2DPolygon(pos.x1, pos.y1, pos.x2, pos.y2, pos.x3, pos.y3, pos.x4, pos.y4, CRGBA(25, 130, 70, SkyUI::GetAlpha()));
+        Draw2DPolygon(pos.x1, pos.y1, pos.x2, pos.y2, pos.x3, pos.y3, pos.x4, pos.y4, CRGBA(tz.fillColor.r, tz.fillColor.g, tz.fillColor.b, SkyUI::GetAlpha()));
     }
 
 #endif
@@ -798,9 +799,34 @@ const plugin::char_t* HelpPrompts::GetHelperText(const std::string& key) {
     static std::wstring cleanText;
     const wchar_t* rawText = nullptr;
 
-    rawText = SkyUI::GetHelpPrompt(key);
+    rawText = HelpPrompts::GetHelpPrompt(key);
     StripInputPrefix(rawText, cleanText);
     return cleanText.c_str();
+#endif
+}
+
+const plugin::char_t* HelpPrompts::GetHelpPrompt(const std::string& key) {
+#ifdef GTASA
+    static constexpr const char* const saAliases[][2] = {
+        { "FEDS_SE", "FE_HLPH" },
+        { "FEDS_BA", "FE_HLPE" },
+        { "FEDSBAC", "FE_HLPE" },
+        { "FEDS_AM", "FE_HLPG" },
+        { "FE_HLPI", "FE_HLPG" },
+    };
+    size_t i = 0;
+
+    if (key.compare(0, 3, "SK_") == 0)
+        return GXTConfig::Get(key.c_str());
+
+    for (i = 0; i < sizeof(saAliases) / sizeof(saAliases[0]); ++i) {
+        if (key == saAliases[i][0])
+            return TheText.Get(saAliases[i][1]);
+    }
+
+    return TheText.Get(key.c_str());
+#else
+    return GXTConfig::Get(key.c_str());
 #endif
 }
 
@@ -810,18 +836,18 @@ void HelpPrompts::DrawHelperSprite(
     float y,
     float width,
     float height,
-    const SkyMenuOptions::HelperPromptLayout& layout
+    const SettingsHelperPromptLayout& layout
 ) {
     sprite.Draw(
-        x + 2.0f + ScaleX(layout.spriteOffsetX),
-        y + ScaleY(layout.spriteOffsetY),
+        x + 2.0f + ScaleX(layout.spriteOffset.x),
+        y + ScaleY(layout.spriteOffset.y),
         width,
         height,
         CRGBA(255, 255, 255, SkyUI::GetAlpha(255)));
 }
 
 float HelpPrompts::VisibleTextGap() {
-    return ScaleX(skyMenuOptions.PromptLayout(false).spriteTextGap);
+    return ScaleX(Settings::PromptLayout(false).spriteTextGap);
 }
 
 int32_t HelpPrompts::GetLiveControllerLayout() {
@@ -943,22 +969,22 @@ bool HelpPrompts::DrawButtonPrompts(
             def = FindPromptDef(kPcPromptTable, std::size(kPcPromptTable), key);
             spriteIndices = def->sprites;
             spriteCount = def->count;
-            label = FrontEndMenuManager.m_bPrefsSavePhotos ? "SAVE CAMERA PHOTOS ON" : "SAVE CAMERA PHOTOS OFF";
+            label = FrontEndMenuManager.m_bPrefsSavePhotos ? GXTConfig::Get("SK_SCP_ON") : GXTConfig::Get("SK_SCP_OFF");
         } else if (key == "SK_MODL") {
             def = FindPromptDef(kPcPromptTable, std::size(kPcPromptTable), key);
             spriteIndices = def->sprites;
             spriteCount = def->count;
-            label = "MOD CONFIG";
+            label = GXTConfig::Get("SK_MODL");
         } else if (key == "FE_HLPF") {
             galleryBrowse =
                 SkyUI::currentInput == SkyUI::INPUT_STANDARD &&
                 FrontEndMenuManager.m_nCurrentMenuPage == SkyUI::MENUPAGE_GALLERY &&
                 Gallery::numGalleryPhotos > 1;
             if (galleryBrowse) {
-                spriteIndices = (!skyMenuOptions.tileGallery || Gallery::galleryFullView)
+                spriteIndices = (!Settings::gallery.tileGallery || Gallery::galleryFullView)
                     ? kPcHorizontalSprites
                     : kPcMoveSprites;
-                spriteCount = (!skyMenuOptions.tileGallery || Gallery::galleryFullView) ? 2 : 4;
+                spriteCount = (!Settings::gallery.tileGallery || Gallery::galleryFullView) ? 2 : 4;
                 label = GXTConfig::Get("SK_GUD");
             } else {
                 spriteIndices = kPcHorizontalSprites;
@@ -1026,7 +1052,7 @@ bool HelpPrompts::DrawButtonPrompts(
              key == "SK_GUD");
     } else {
         forcedControllerNavigation =
-            skyMenuOptions.promptMode == 2 &&
+            Settings::ui.promptMode == 2 &&
             (key == "FE_HLPG" || key == "FE_HLPI" || key == "FE_HLPO" || key == "FEDS_AM" || key == "FEI_BTD");
 
         if (!forcedControllerNavigation && !Input::ShowControllerPrompts())
@@ -1084,10 +1110,10 @@ bool HelpPrompts::DrawButtonPrompts(
                 FrontEndMenuManager.m_nCurrentMenuPage == SkyUI::MENUPAGE_GALLERY &&
                 Gallery::numGalleryPhotos > 1;
             if (galleryBrowse) {
-                spriteIndices = (!skyMenuOptions.tileGallery || Gallery::galleryFullView)
+                spriteIndices = (!Settings::gallery.tileGallery || Gallery::galleryFullView)
                     ? kCtrHorizontalSprites
                     : kCtrMoveSprites;
-                spriteCount = (!skyMenuOptions.tileGallery || Gallery::galleryFullView) ? 2 : 4;
+                spriteCount = (!Settings::gallery.tileGallery || Gallery::galleryFullView) ? 2 : 4;
                 label = "MOVE";
             } else {
                 spriteIndices = kCtrMoveSprites;
@@ -1115,12 +1141,12 @@ bool HelpPrompts::DrawButtonPrompts(
             def = FindPromptDef(kControllerPromptTable, std::size(kControllerPromptTable), key);
             spriteIndices = def->sprites;
             spriteCount = def->count;
-            label = FrontEndMenuManager.m_bPrefsSavePhotos ? "SAVE CAMERA PHOTOS ON" : "SAVE CAMERA PHOTOS OFF";
+            label = FrontEndMenuManager.m_bPrefsSavePhotos ? GXTConfig::Get("SK_SCP_ON") : GXTConfig::Get("SK_SCP_OFF");
         } else if (key == "SK_MODL") {
             def = FindPromptDef(kControllerPromptTable, std::size(kControllerPromptTable), key);
             spriteIndices = def->sprites;
             spriteCount = def->count;
-            label = "MOD CONFIG";
+            label = GXTConfig::Get("SK_MODL");
 #endif
         } else {
             def = FindPromptDef(kControllerPromptTable, std::size(kControllerPromptTable), key);

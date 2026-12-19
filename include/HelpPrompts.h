@@ -4,7 +4,7 @@
 #include "TextLoader.h"
 #include "CMenuManager.h"
 #include "CSprite2d.h"
-#include "MenuOptions.h"
+#include "Settings.h"
 #include "ImgLoader.h"
 #include <cstdint>
 #include <string>
@@ -75,8 +75,9 @@ public:
 #endif
     static float VisibleTextGap();
     static int32_t GetLiveControllerLayout();
+    static const plugin::char_t* GetHelpPrompt(const std::string& key);
     static const plugin::char_t* GetHelperText(const std::string& key);
-    static void DrawHelperSprite(CSprite2d& sprite, float x, float y, float width, float height, const SkyMenuOptions::HelperPromptLayout& layout);
+    static void DrawHelperSprite(CSprite2d& sprite, float x, float y, float width, float height, const SettingsHelperPromptLayout& layout);
     static bool ShouldDrawControllerPrompt(const std::string& key, bool controllerMode);
     static bool DrawButtonPrompts(ePromptDevice device, const std::string& key, float anchorX, float y, bool orientRight, bool drawLabel = true);
 };
